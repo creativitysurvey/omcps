@@ -1,0 +1,325 @@
+\documentclass[onecolumn]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{mathtools}
+\usepackage{amssymb}
+\usepackage{amsmath}
+
+\numberwithin{equation}{section}
+\DeclareMathOperator*{\argmax}{arg\,max}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\DeclareMathOperator{\diag}{diag}
+
+\usepackage{amsthm}
+\usepackage{thmtools}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{proposition}[theorem]{Proposition}
+
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{example}[theorem]{Example}
+
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+\newtheorem*{note}{Note}
+
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{siunitx}
+
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\sisetup{
+    table-format = 3.2,
+    table-auto-round = true
+}
+
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+
+\usetikzlibrary{
+  arrows.meta,
+  positioning,
+  shapes.geometric,
+  shadows,
+  fit,
+  calc,
+  matrix,
+  shapes.misc
+}
+\tikzset{
+  base/.style = {rectangle, rounded corners, draw=black, minimum width=2.5cm, minimum height=1cm, text centered, font=\sffamily},
+  startstop/.style = {base, fill=red!20, drop shadow},
+  process/.style = {base, fill=blue!20, drop shadow},
+  decision/.style = {diamond, aspect=1.5, draw=black, fill=green!20, drop shadow, align=center},
+  arrow/.style = {thick, -{Stealth[length=3mm]}},
+  matrix_style/.style={matrix of nodes, row sep=0.5cm, column sep=0.5cm, nodes={anchor=center}},
+  dashdot/.style={dash pattern=on 3pt off 3pt on 1pt off 3pt}
+}
+
+\usepackage{algorithm}
+\usepackage{algorithmicx}
+\usepackage{algpseudocode}
+
+\algrenewcommand\algorithmicrequire{\textbf{Input:}}
+\algrenewcommand\algorithmicensure{\textbf{Output:}}
+
+\usepackage{graphicx}
+\usepackage{url}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage[colorlinks=true, linkcolor=blue, citecolor=green!50!black, urlcolor=blue!80!black]{hyperref}
+
+\IEEEoverridecommandlockouts
+
+%\usepackage{draftwatermark}
+%\SetWatermarkText{Education Purpose Only}
+%\SetWatermarkAngle{45}
+%\SetWatermarkScale{0.75}
+%\SetWatermarkLightness{0.85}
+\begin{document}
+
+\title{Opaque Monte Carlo Proof Synthesis: High-Assurance LLM Code Generation via Search-Based Verification}
+
+\maketitle
+
+\begin{abstract}
+Large language models (LLMs) have revolutionized automated code generation, yet their tendency to produce subtle logical errors remains a critical barrier to deploying high-assurance software. Recent approaches attempt to mitigate this by integrating formal verification as an intermediate step, shielding users from complex formal methods through opaque elicitation. However, these systems predominantly rely on naive, fully automated LLM refinement loops that frequently fail to converge on valid proofs for complex algorithmic tasks requiring non-trivial loop invariants. To address this bottleneck, we introduce Opaque Monte Carlo Proof Synthesis (OMCPS), a novel framework that decouples the probabilistic nature of LLM generation from the deterministic rigor of formal verification. OMCPS translates natural language prompts into an opaque formal specification and employs Monte Carlo Tree Search (MCTS) to systematically explore the proof space. Guided by deterministic reward feedback from a formal verifier, the search algorithm synthesizes the necessary invariants and assertions. Upon successful verification, a verified compiler translates the intermediate representation into mathematically sound target code. By modeling proof synthesis as a Markov Decision Process, OMCPS substitutes cheap deterministic verifier calls for expensive sampling; the measurements in Section~\ref{sec:exp} show that this trade yields a statistically resolvable gain on low-complexity tasks and no resolvable gain on high-complexity ones, which bounds the claim the framework can currently support while preserving an accessible, purely natural language interface for the user.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Large Language Models, Formal Verification, Code Generation, Monte Carlo Tree Search, Program Synthesis, High-Assurance Software, Automated Theorem Proving
+\end{IEEEkeywords}
+
+
+
+
+\section{Experiments}
+\label{sec:exp}
+
+\subsection{Experimental Setup}
+\label{sec:setup}
+
+\textbf{Dataset.} All experiments are run on DafnyBench \cite{loughridge2024dafnybench}, which contains 782 Dafny programs together with reference solutions. We retain the 406 programs whose reference solution contains a \texttt{while} loop and at least one single-line loop invariant, i.e.\ the subset on which invariant synthesis is actually exercised. From this pool we audited a seeded sample of 44 programs (14 with 1--2 invariants, 14 with 3--4, 16 with 5--10): all 44 reference solutions verify under Dafny~4.11.0, so the benchmark is sound in our environment and the tiers below are well defined. We did \emph{not} include HumanEval: our pipeline verifies Dafny directly and contains no natural-language-to-Python translation stage, hence there is no Pass@1 measurement to report, and we restrict all claims to verification outcomes.
+
+\textbf{Task construction.} For each program we delete every invariant line of the reference solution and replace it with a numbered slot (e.g.\ \texttt{// @@SLOT\_0@@}). The model is shown the program with the holes, the postcondition, the loop guards and the verifier's error messages; it never sees the reference invariants. Each slot holds a pool of candidate expressions, seeded with $k=3$ proposals per slot and extended by later refinements. A \emph{state} assigns one candidate to every slot; the assembled program is written to disk and checked by the real verifier. Two properties of this construction bound what the experiments can show, and we state them up front: (i) the number of slots is taken from the reference solution, so the system is told how many invariants are needed; and (ii) the loop bodies are given, so what is measured is invariant synthesis for a known-correct program, not joint program-and-proof synthesis.
+
+\textbf{Mechanisms.} All mechanisms share the candidate pool, the verifier and the budget, and differ only in how the next state is selected. \emph{Naive refinement} fills every empty slot at once, accepts any candidate that does not lower the verifier's progress score, and---once no fill improves the score---asks the LLM for fresh candidates conditioned on the error message; it terminates when a proposal contributes no unseen candidate or the budget is exhausted. One implementation detail matters for interpretation: it only ever places candidates into \emph{empty} slots, so once every slot is filled the loop can no longer alter the state, and the fresh candidates it requests become unusable. In practice it therefore behaves as one-shot fill followed by verification, and its verifier-call count is correspondingly small. \emph{OMCPS} starts from the LLM's complete proposal, applies UCB selection over single-slot mutations, and backs up the verifier's reward. \emph{Random search} is the ablation: identical start state, identical move set, identical budget, but the next mutation is drawn uniformly instead of by UCB.
+
+\textbf{Budget and accounting.} A run is bounded by $N_{max}$ verifier invocations and $L_{max}=10$ LLM requests, with at most 2048 generated tokens per request. For every run we log verifier calls, LLM calls, and the prompt plus completion tokens reported by the API.
+
+\textbf{Protocol.} Each (task, mechanism) pair is executed over several seeds: 3 seeds for the main comparison (216 runs), 2 seeds for the budget scan and the model check, 1 seed for the ablation. Runs are appended to a log keyed by (task, mechanism, seed) and can be resumed, so no run is silently repeated or dropped. The sampling temperature is not pinned---the provider default applies---and the seed replicates partly absorb that noise.
+
+\textbf{Outcomes and statistics.} Every run terminates in exactly one of four states: \emph{verified}, \emph{failed} (the verifier reports errors within budget), \emph{unverifiable} (the verifier exceeds its wall-clock limit, which we confirmed also happens for reference solutions), or \emph{error} (transport or harness fault). VPR is the fraction of runs in the \emph{verified} state. Comparisons are paired by task: we take the per-task difference between mechanisms, average it, and form a percentile bootstrap 95\% CI (4000 resamples). An interval containing zero is read as ``no evidence of a difference''. We do not correct for multiplicity, and we report interval width next to every point estimate, because sample sizes differ across experiments and small samples cannot resolve small effects.
+
+\subsection{Main Comparison at $N_{max}=25$}
+\label{sec:main}
+
+Table~\ref{tab:empirical_validation} reports the headline comparison on 36 tasks (12 per tier), 3 seeds per (task, mechanism). Overall VPR rises from 39.81\% for naive refinement to 50.00\% for OMCPS, a paired difference of $+10.19$ percentage points with a 95\% CI of $[3.70, 17.59]$; OMCPS wins on 9 tasks, loses on 1 and ties on 26.
+
+\begin{table}[htbp]
+\centering
+\caption{OMCPS vs.\ naive iterative refinement at $N_{max}=25$ (36 tasks, 3 seeds, 216 runs). $\Delta$ is the paired per-task difference; cost columns are means per run (Naive\,/\,OMCPS).}
+\label{tab:empirical_validation}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}l r c c r l c c@{}}
+\toprule
+\multirow{2}{*}{\textbf{Tier}} & \multirow{2}{*}{$n$} & \multicolumn{2}{c}{\textbf{VPR (\%)}} & \multicolumn{2}{c}{\textbf{OMCPS $-$ Naive}} & \multicolumn{2}{c}{\textbf{Per-run cost (N\,/\,O)}} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}
+ & & Naive & OMCPS & $\Delta$ (pp) & 95\% CI & Verif.\ calls & Tokens ($10^3$) \\
+\midrule
+Low (1--2 inv.)   & 36  & 69.44 & 86.11 & $+16.67$ & $[2.78, 33.33]$  & 2.83\,/\,5.72  & 2.55\,/\,2.03 \\
+Mid (3--4 inv.)   & 36  & 30.56 & 36.11 & $+5.56$  & $[0.00, 13.89]$  & 5.19\,/\,17.25 & 7.29\,/\,5.45 \\
+High (5--10 inv.) & 36  & 19.44 & 27.78 & $+8.33$  & $[-5.56, 22.22]$ & 5.64\,/\,18.81 & 11.09\,/\,6.49 \\
+\midrule
+All tiers         & 108 & 39.81 & 50.00 & $+10.19$ & $[3.70, 17.59]$  & 4.55\,/\,13.93 & 6.98\,/\,4.66 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The gain is not uniform across complexity. It is largest and statistically resolvable in the low tier ($+16.67$ pp, CI $[2.78, 33.33]$); in the mid tier it falls to $+5.56$ pp (CI $[0.00, 13.89]$, touching zero) and in the high tier it is $+8.33$ pp (CI $[-5.56, 22.22]$), so the two harder tiers are statistically indistinguishable from each other and from zero. In other words, the advantage of search is concentrated where backtracking matters least, which runs against the expectation that MCTS is the mechanism that unlocks long-horizon invariants: the gap does not grow with difficulty, it collapses from a resolvable $16.67$ pp to an unresolvable $5$--$8$ pp.
+
+We therefore have to state the outcome of the pre-registered test plainly. The hypothesis under test was that MCTS improves VPR on high-complexity tasks by at least 25 absolute points. The measured high-tier difference is $8.33$ pp, with an interval that comfortably includes zero; the threshold is missed by a factor of three and the sign of the effect is not even established at that tier. \emph{The claim that structured search is necessary for complex proofs is not supported by these data.} What the data do support is a smaller and narrower claim: at $N_{max}=25$, MCTS-guided mutation yields a modest overall improvement which is concentrated on the easiest tier.
+
+The cost profile is the mirror image. OMCPS makes $3.1\times$ as many verifier calls (13.93 vs.\ 4.55 per run) but $33\%$ fewer LLM calls (3.91 vs.\ 5.84) and $33\%$ fewer tokens (4.66k vs.\ 6.98k per run). Since the verifier runs locally while tokens are billed, the trade is economically favourable at this budget---the search substitutes cheap deterministic checks for expensive sampling---and it is the main reason to prefer the mechanism despite the modest VPR gain.
+
+\subsection{Budget Sensitivity}
+\label{sec:scaling}
+
+Table~\ref{tab:scaling} and Figure~\ref{fig:scaling_analysis} vary $N_{max}\in\{10,25,50,100\}$ on a nested 10-task high-complexity subset (2 seeds, 40 runs per budget). Only one budget level yields a resolvable difference: at $N_{max}=25$ OMCPS reaches 40.00\% against 20.00\% for naive refinement, $+20.00$ pp with CI $[5.00, 35.00]$. At $N_{max}=10$ the difference is $+5.00$ pp (CI $[-25.00, 30.00]$), at $50$ it is $+15.00$ pp (CI $[-15.00, 50.00]$) and at $100$ it is $+10.00$ pp (CI $[-10.00, 30.00]$); none of the three excludes zero.
+
+\begin{table}[htbp]
+\centering
+\caption{Budget sensitivity on the high-complexity subset (10 tasks, 2 seeds, 40 runs per budget). Cost columns are means per run (Naive\,/\,OMCPS).}
+\label{tab:scaling}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}c c c c l c c@{}}
+\toprule
+$N_{max}$ & \multicolumn{2}{c}{\textbf{VPR (\%)}} & \multicolumn{2}{c}{\textbf{OMCPS $-$ Naive}} & \multicolumn{2}{c}{\textbf{Per-run cost (N\,/\,O)}} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+ & Naive & OMCPS & $\Delta$ (pp) & 95\% CI & Verif.\ calls & Tokens ($10^3$) \\
+\midrule
+10  & 25.00 & 30.00 & $+5.00$  & $[-25.00, 30.00]$ & 4.00\,/\,8.25   & 8.63\,/\,2.42 \\
+25  & 20.00 & 40.00 & $+20.00$ & $[5.00, 35.00]$   & 6.35\,/\,17.30  & 10.15\,/\,5.66 \\
+50  & 30.00 & 45.00 & $+15.00$ & $[-15.00, 50.00]$ & 8.65\,/\,31.00  & 10.19\,/\,9.34 \\
+100 & 30.00 & 40.00 & $+10.00$ & $[-10.00, 30.00]$ & 3.85\,/\,67.45  & 10.14\,/\,10.62 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+    \centering
+    \begin{tikzpicture}
+        \begin{axis}[
+            name=plot1,
+            width=0.47\textwidth,
+            height=5cm,
+            symbolic x coords={10,25,50,100},
+            xtick=data,
+            xlabel={Budget ($N_{max}$, verifier calls)},
+            ylabel={VPR (\%)},
+            ymin=0, ymax=60,
+            grid=major,
+            grid style={dashed, gray!30},
+            legend pos=north west,
+            legend style={font=\scriptsize}
+        ]
+            \addplot[color=blue, mark=square*, thick] coordinates {
+                (10, 30) (25, 40) (50, 45) (100, 40)
+            };
+            \addlegendentry{OMCPS}
+            \addplot[color=red, mark=triangle*, thick, dashed] coordinates {
+                (10, 25) (25, 20) (50, 30) (100, 30)
+            };
+            \addlegendentry{Naive}
+        \end{axis}
+
+        \begin{axis}[
+            name=plot2,
+            at={(plot1.east)},
+            anchor=west,
+            xshift=1cm,
+            width=0.47\textwidth,
+            height=5cm,
+            symbolic x coords={10,25,50,100},
+            xtick=data,
+            xlabel={Budget ($N_{max}$, verifier calls)},
+            ylabel={Verifier calls per run},
+            ymin=0, ymax=80,
+            grid=major,
+            grid style={dashed, gray!30},
+            legend pos=north west,
+            legend style={font=\scriptsize}
+        ]
+            \addplot[color=blue, mark=square*, thick] coordinates {
+                (10, 8.25) (25, 17.30) (50, 31.00) (100, 67.45)
+            };
+            \addlegendentry{OMCPS}
+            \addplot[color=red, mark=triangle*, thick, dashed] coordinates {
+                (10, 4.00) (25, 6.35) (50, 8.65) (100, 3.85)
+            };
+            \addlegendentry{Naive}
+        \end{axis}
+    \end{tikzpicture}
+    \caption{High-complexity subset: VPR (left) and verifier calls per run (right) as a function of the budget. Only the $N_{max}=25$ point has a 95\% CI excluding zero; the curves therefore show cost growth, not a demonstrated accuracy trend.}
+    \label{fig:scaling_analysis}
+\end{figure}
+
+Three observations follow. First, the VPR of OMCPS is non-monotone (30, 40, 45, 40\%) and its own confidence intervals overlap across all four budgets, so the shape should not be read as a scaling law; apart from the single resolvable difference at $N_{max}=25$, the four budgets cannot be separated. Second, the cost of search grows without a matching return: between $N_{max}=25$ and $100$ the verifier calls of OMCPS rise from 17.30 to 67.45 per run---a factor of $3.9$, and $8.2\times$ its own value at $N_{max}=10$---while the number of verified runs among the 20 at that budget goes from 8 to 8. Third, the token advantage disappears: OMCPS consumes 2.42k tokens at $N_{max}=10$ but 10.62k at $N_{max}=100$, overtaking the naive loop (10.14k) at the largest budget. The token cost of MCTS is therefore approximately linear in the budget rather than sub-linear, and the ``fewer tokens'' result of the previous subsection is a property of the operating point, not of the mechanism.
+
+The naive baseline deserves a separate remark, because its verifier-call count is not monotone either (4.00, 6.35, 8.65, 3.85). This is not a measurement artifact: the loop terminates as soon as a fresh LLM proposal contributes no unseen candidate, so raising $N_{max}$ beyond roughly $10$ does not buy it more search. Its budget is effectively non-binding, which is precisely why a large $N_{max}$ does not help it, and also why comparing mechanisms at a nominal budget overstates how much search the baseline actually performs.
+
+Taken together, $N_{max}=25$ is the largest budget our data justify. Beyond it the verifier cost grows roughly in proportion to the budget while the measured VPR difference neither grows nor becomes resolvable, so extra budget buys search effort rather than proofs.
+
+\subsection{Ablation: UCB Selection vs.\ Random Selection}
+\label{sec:ablation}
+
+Table~\ref{tab:ablation} isolates the contribution of the UCB rule. OMCPS and random search start from the \emph{same} complete assignment (the first candidate proposed for every slot), draw from the same single-slot mutation set, share $N_{max}=25$, and query the model for fresh candidates at the same cadence (every five verifications); only the node-selection rule differs, UCB versus a uniform draw. The naive loop is structurally different---it fills slots greedily from the empty state---and appears for reference. The subset is 6 high-complexity tasks with a single seed, 18 runs in total, so this experiment is exploratory by construction.
+
+\begin{table}[htbp]
+\centering
+\caption{Ablation of the selection rule on a 6-task high-complexity subset ($N_{max}=25$, 1 seed, 18 runs). $\Delta$ is paired against OMCPS.}
+\label{tab:ablation}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}l c c c c c l@{}}
+\toprule
+\textbf{Selection rule} & \textbf{VPR (\%)} & \textbf{Verified} & \textbf{Verif.\ calls} & \textbf{LLM calls} & \textbf{Tokens ($10^3$)} & $\Delta$ vs.\ OMCPS \\
+\midrule
+Naive refinement      & 33.33 & 2/6 & 3.50  & 6.67 & 10.68 & $0.00$ \\
+\textbf{OMCPS (UCB)}  & 33.33 & 2/6 & 17.83 & 4.33 & 6.48  & --- \\
+Random selection      & 66.67 & 4/6 & 12.17 & 2.83 & 4.69  & $+33.33$ $[0.00, 66.67]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The point estimate contradicts the rationale of the mechanism. With the same start state, the same moves and the same budget, uniform random selection verifies 4 of 6 tasks where UCB verifies 2, at lower cost (12.17 vs.\ 17.83 verifier calls, 4.69k vs.\ 6.48k tokens). The paired difference is $+33.33$ pp with CI $[0.00, 66.67]$, which does not exclude zero: with six tasks and only two discordant pairs, this sample cannot establish that random search is better.
+
+What it does establish is the absence of evidence in the other direction. We preregistered the ablation as a check that the tree heuristic is doing work; it is not doing measurable work here, and the burden of proof lies with the more complex method. A plausible explanation is structural: with 5--10 slots and three candidates per slot the search tree is shallow and wide, so there is little for a UCB bound to exploit, and early optimistic estimates can lock the search onto a mutation that happened to verify partially. We report this as an open question rather than a result, and we do not claim that random search is the better mechanism.
+
+\subsection{Model Dependence}
+\label{sec:xmodel}
+
+Three policy models were evaluated end-to-end on the same 6-task subset as the ablation, with 2 seeds each (24 runs per model): DeepSeek-Chat, Kimi-k3.1-pro and Qwen3.8-Max. The first two ran with reasoning disabled; Qwen3.8-Max ran with a 512-token reasoning budget, because its unbounded reasoning mode exceeded five minutes per call and consumed the entire generation budget before emitting any answer. Table~\ref{tab:xmodel} gives the numbers.
+
+The three arms do not agree, and the pattern is not monotone in model strength. DeepSeek-Chat verifies 4 of 12 runs under both mechanisms ($0.00$ pp, CI $[-25.00, 25.00]$, 1 win, 1 loss, 4 ties). Kimi-k3.1-pro is the only arm where search helps: 7 of 12 under naive refinement against 10 of 12 under OMCPS, $+25.00$ pp (CI $[0.00, 58.33]$, 2 wins, 0 losses, 4 ties), and the only arm where OMCPS closes both tasks the baseline misses (151 and 202). Qwen3.8-Max has the highest absolute VPR of the three, 66.67\% under both mechanisms ($0.00$ pp, CI $[-33.33, 41.67]$), yet it records 1 win and \emph{2 losses}: on this subset the search rule actively costs it two runs while spending $5.8\times$ the verifier calls of the baseline.
+
+\begin{table}[htbp]
+\centering
+\caption{Model check on the 6-task high-complexity subset ($N_{max}=25$, 2 seeds, 24 runs per model). DeepSeek-Chat and Kimi-k3.1-pro ran with reasoning disabled; Qwen3.8-Max ran with a 512-token reasoning budget.}
+\label{tab:xmodel}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}l l c c c c c@{}}
+\toprule
+\textbf{Policy LLM} & \textbf{Mechanism} & \textbf{VPR (\%)} & \textbf{Verified} & \textbf{Verif.\ calls} & \textbf{LLM calls} & \textbf{Tokens ($10^3$)} \\
+\midrule
+\multirow{2}{*}{DeepSeek-Chat} & Naive refinement & 33.33 & 4/12 & 4.75 & 6.25 & 9.52 \\
+                               & OMCPS            & 33.33 & 4/12 & 19.08 & 4.50 & 6.71 \\
+\midrule
+\multirow{2}{*}{Kimi-k3.1-pro} & Naive refinement & 58.33 & 7/12 & 3.92 & 4.08 & 6.96 \\
+                               & OMCPS            & \textbf{83.33} & \textbf{10/12} & 9.25 & 2.25 & 4.45 \\
+\midrule
+\multirow{2}{*}{Qwen3.8-Max}   & Naive refinement & 66.67 & 8/12 & 2.00 & 4.00 & 10.16 \\
+                               & OMCPS            & 66.67 & 8/12 & 11.58 & 3.00 & 6.94 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Neither interval excludes zero, and the experiment is underpowered by design: with six paired units the bootstrap interval spans $\pm 25$ pp, so only differences above roughly 35 pp could be detected, and an effect of the size observed in the main comparison (10 pp) would be invisible here. The correct reading is that both checks are uninformative, not that performance is model-independent; we make no claim of cross-model generalisation.
+
+No arm reaches significance at this sample size, and the intervals are wide enough that all three point estimates are mutually compatible. What separates the arms is not the sign of the effect but whether the baseline leaves anything on the table: on five of the six tasks at least one of the two mechanisms verifies every run, so the maximum attainable difference is small and is realised only where the baseline's one-shot fill happens to fail. That is a property of the task subset as much as of the model, and with six tasks we cannot tell the two apart.
+
+Averaging over the three models would give $+8.33$ pp, a number that no individual arm supports: it is the mean of $0$, $+25$ and $0$. Reporting such an average would manufacture a cross-model claim out of a single arm, which is precisely the failure mode this paper is trying to avoid. The defensible statement is narrower: on one of three policy models, on six tasks, search buys $25$ points and loses nothing; on the other two it buys nothing and, in one case, costs two runs. Cross-model generalisation is therefore neither demonstrated nor refuted---it is untested at a sample size that could resolve it.
+
+\subsection{Threats to Validity}
+\label{sec:limits}
+
+\textbf{The scaffold is easier than the task it stands for.} The number of slots is read off the reference solution, so the system is told how many invariants are needed---information a real deployment would not have. The loop bodies are given as well. Both choices inflate absolute VPR relative to end-to-end proof synthesis, and neither is corrected for in the numbers above.
+
+\textbf{The scaffold does not always reproduce the reference.} Filling the slots with the reference invariants reproduces the reference program byte-for-byte in 84.5\% of the 148 low-tier programs, 80.0\% of the 125 mid-tier programs and 75.2\% of the 133 high-tier programs of the 406-program pool. The remaining cases differ because the scaffold normalises indentation and cannot represent multi-line invariants, so for 15--25\% of the pool the object being verified is a slightly different program than the reference.
+
+\textbf{Some tasks can be verified without any invariant.} Submitting empty strings for all slots verifies 1 of the 36 main-comparison tasks (a low-tier program) and none of the mid- and high-tier tasks. At most $2.8\%$ of the reported VPR is therefore obtainable without synthesising anything.
+
+\textbf{Unverifiable is not failed.} One run of the main comparison (task 335, naive refinement, seed 0) hit the verifier's wall-clock limit and is recorded as \emph{unverifiable} rather than \emph{failed}, since no error was reported for it. The classification is not cosmetic: excluding it raises the naive high-tier VPR from 19.44\% to 20.00\%, i.e.\ it works against the mechanism we favour, so we leave the raw figure in the table and note the difference here. Separately, one audited program (task 613, moving zeroes to the end of an array in place, 8 invariants) does not verify even from its reference solution within 300~s of solver time; this is a solver limitation rather than a search failure, and we excluded that program from all experiments.
+
+\textbf{The baseline is weaker than the name suggests.} As described in Section~\ref{sec:setup}, our naive loop can only write into empty slots; after the first fill it cannot revise a candidate. Measured on the main comparison, 10 of its 12 high-tier runs stop after exactly two verifier calls, i.e.\ they verify the empty state and one fill and then spin on unusable proposals. The comparison reported in Tables~\ref{tab:empirical_validation}--\ref{tab:ablation} is therefore between MCTS and \emph{one-shot fill}, not between MCTS and the iterative refinement of \cite{li2025dafny, sun2024clover}; a baseline that can replace filled slots would be strictly stronger, and part of the measured gap should be attributed to our baseline's construction rather than to search. We did not re-run the experiments with a revising baseline, so the size of that attribution is unknown, and the gap in Table~\ref{tab:empirical_validation} should be read as an upper bound on what search contributes.
+
+\textbf{Statistical power.} The experiments range from 6 to 36 paired units. At the low end the interval half-width is $\pm 25$ pp; at the high end it is $\pm 7$ pp. Effects smaller than the interval width are not detectable, and we have not corrected for the multiplicity of the comparisons reported here. Point estimates computed on different task subsets (20.00\% versus 33.33\% for the same mechanism and budget) move by more than 10 pp, which is itself evidence that subset-level differences of that size are noise.
+
+\textbf{Scope.} One benchmark, one policy model, one verifier version, no execution-level (Pass@1) check, and a single seed for the ablation. The dependence on the Dafny version is real: SMT solver updates change verification outcomes \cite{li2025dafny}, and all numbers here are tied to Dafny~4.11.0. An unpinned sampling temperature adds further run-to-run variance that our seed replicates only partly absorb. Settling whether structured search helps on hard invariants requires what this study lacks: more paired tasks, several policy models, and slots that are \emph{discovered} rather than supplied.
+
+\bibliographystyle{unsrt}
+\bibliography{references}
+
+\end{document}

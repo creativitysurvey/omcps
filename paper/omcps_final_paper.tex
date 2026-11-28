@@ -1,0 +1,581 @@
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{mathptmx}
+\usepackage{mathtools}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+
+\usetikzlibrary{
+  arrows.meta,
+  positioning,
+  shapes.geometric,
+  shadows,
+  fit,
+  calc,
+  matrix,
+  shapes.misc
+}
+
+\definecolor{primary}{RGB}{24, 78, 119}
+\definecolor{accent}{RGB}{30, 110, 140}
+\definecolor{softbg}{RGB}{242, 247, 250}
+
+\usepackage[colorlinks=true, linkcolor=primary, citecolor=primary, urlcolor=primary]{hyperref}
+
+\numberwithin{equation}{section}
+\setlength{\parskip}{5pt plus 2pt minus 1pt}
+\setlength{\parindent}{0pt}
+
+\DeclareMathOperator*{\argmax}{arg\,max}
+\DeclareMathOperator*{\argmin}{arg\,min}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{proposition}[theorem]{Proposition}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\captionsetup{font=small, labelfont=bf}
+
+\title{\textbf{Opaque Monte Carlo Proof Synthesis: High-Assurance LLM Code Generation via Search-Based Verification}}
+\author{}
+\date{}
+
+\begin{document}
+
+\maketitle
+\vspace{-2.5em}
+
+\begin{abstract}
+Large language models (LLMs) have revolutionized automated code generation, yet their tendency to produce subtle logical errors remains a critical barrier to deploying high-assurance software. Recent approaches attempt to mitigate this by integrating formal verification as an intermediate step, shielding users from complex formal methods through opaque elicitation. However, these systems predominantly rely on naive, fully automated LLM refinement loops that frequently fail to converge on valid proofs for complex algorithmic tasks requiring non-trivial loop invariants. To address this bottleneck, we introduce Opaque Monte Carlo Proof Synthesis (OMCPS), a neuro-symbolic framework that decouples the probabilistic nature of LLM generation from the deterministic rigor of formal verification. OMCPS translates natural language prompts into an opaque formal specification and employs Monte Carlo Tree Search (MCTS) to systematically explore the proof space. Guided by deterministic reward feedback from a formal verifier, the search algorithm synthesizes the necessary invariants and assertions; upon successful verification, a verified compiler translates the intermediate representation into mathematically sound target code. By modeling proof synthesis as a Markov Decision Process, OMCPS substitutes cheap deterministic verifier calls for expensive LLM sampling. Empirical measurements on DafnyBench (Section~\ref{sec:exp}) show that at a budget of $N_{\max}=25$ verifier calls, OMCPS raises overall Verification Pass Rate (VPR) from 39.81\% to 50.00\% ($+10.19$ percentage points, 95\% CI $[3.70, 17.59]$) while reducing token consumption by 33\%; however, this gain is concentrated on low-complexity tasks ($+16.67$ pp) with no statistically resolvable gain on high-complexity tasks ($+8.33$ pp, CI $[-5.56, 22.22]$), which falsifies our pre-registered 25 pp high-complexity hypothesis and bounds the claim the framework currently supports while preserving an accessible, purely natural language interface.
+\end{abstract}
+
+\noindent\textbf{Keywords:} Large Language Models, Formal Verification, Code Generation, Monte Carlo Tree Search, Program Synthesis, High-Assurance Software, Automated Theorem Proving.
+
+\section{Introduction}
+\label{sec:intro}
+
+\subsection{Background: LLMs and Formal Verification in Code Generation}
+
+Large Language Models (LLMs) have fundamentally transformed automated software engineering. Recent literature highlights their proficiency in generating source code directly from natural language prompts, establishing new baselines in developer productivity and program synthesis \cite{jiang2024survey}. Despite their syntactic fluency, however, LLMs are inherently probabilistic and frequently hallucinate, producing code that confidently exhibits subtle bugs, logical flaws, or edge-case failures. Because these errors are difficult for non-expert users to detect, relying solely on unconstrained LLM outputs poses substantial risks when deploying generated software into high-assurance environments \cite{jiang2024survey}.
+
+To mitigate these reliability issues, recent research has shifted toward integrating formal verification into the code generation pipeline. Rather than relying on empirical testing alone, formal methods enforce strict mathematical guarantees of correctness. Central to this paradigm is the use of verification-aware programming languages such as Dafny as a rigorous intermediate representation. Dafny enforces static logical constraints through an automated theorem prover, catching incorrect LLM generations and rejecting faulty logic before translation into a mainstream target language \cite{loughridge2024dafnybench}. Dedicated benchmarks such as DafnyBench have further standardized how automated verification capability is measured \cite{loughridge2024dafnybench}.
+
+Building upon this foundation, recent studies have explored the capacity of LLMs to autonomously synthesize formal proof artifacts—including specifications, inline assertions, and loop invariants that are notoriously difficult to author manually \cite{mugnier2024laurel}. Complementary work investigates structured prompting and interactive search techniques to guide LLMs in constructing verified Dafny methods \cite{misu2024towards}. Together, these efforts demonstrate the viability of neuro-symbolic pipelines in which probabilistic LLM generation is bounded by deterministic formal verification.
+
+\subsection{Problem Definition: Limitations of Naive Iterative Refinement}
+
+To reconcile natural language usability with mathematical rigor, recent neuro-symbolic frameworks have introduced \emph{opaque LLM-mediated elicitation} \cite{li2025dafny}. By hiding the formal intermediate representation (such as Dafny) from the end-user, these systems remain accessible to developers without formal methods training, while closed-loop consistency checks help align the implementation with the intended specification \cite{sun2024clover}.
+
+A central bottleneck in existing opaque pipelines is their reliance on naive, sequential LLM iterative refinement loops for proof synthesis. When an initially generated program fails static verification, the system feeds the verifier's error trace back into the LLM and prompts it to guess revised loop invariants, assertions, or proof hints in a linear conversational loop \cite{li2025dafny}. While adequate for straight-line code or simple properties, naive refinement struggles on long-horizon verification tasks \cite{jiang2024survey}. Without a mechanism to retain partial proof states or systematically backtrack, the model frequently enters cyclic hallucination loops—re-proposing invalid invariants or discarding previously satisfied constraints \cite{mugnier2024laurel}.
+
+Structured search-based verification offers a principled alternative. Integrating Monte Carlo Tree Search (MCTS) with LLMs has shown promise in navigating formal proof spaces using verifier feedback as a deterministic reward signal \cite{brandfonbrener2024verified}. Yet prior search-based approaches have primarily targeted direct formal specification settings in which users interact directly with formal code \cite{misu2024towards, loughridge2024dafnybench}. Integrating structured proof search into an opaque, natural-language-facing code generation pipeline—and empirically testing whether search actually overcomes the convergence ceiling on complex invariants—remains an open question.
+
+\subsection{Our Contribution: Opaque Monte Carlo Proof Synthesis (OMCPS)}
+
+To investigate this gap, we introduce \textbf{Opaque Monte Carlo Proof Synthesis (OMCPS)}, a neuro-symbolic framework that couples opaque LLM-mediated specification elicitation \cite{li2025dafny} with search-based proof synthesis \cite{brandfonbrener2024verified}. By decoupling probabilistic candidate generation from deterministic verification, OMCPS aims to provide high-assurance code generation without exposing end-users to formal syntax.
+
+At its core, OMCPS models proof synthesis as a deterministic Markov Decision Process (MDP). Starting from an initial candidate assignment proposed by the policy LLM, the framework applies Monte Carlo Tree Search (MCTS) with Upper Confidence Bound (UCB) selection over single-slot invariant mutations, guided by a deterministic reward computed from the Dafny verifier's error count and supplemented by periodic error-conditioned candidate refinement. Once verification succeeds, a verified compiler backend deterministically translates the proven Dafny Abstract Syntax Tree (AST) into the target language (e.g., Python) \cite{loughridge2024dafnybench}.
+
+To enforce scientific rigor, we establish a strict pre-registered falsifiability condition based on the Verification Pass Rate (VPR). Our core hypothesis asserts that structured search is necessary to navigate complex formal proof spaces where naive refinement stalls. Specifically, if replacing the MCTS search module with naive iterative refinement does \emph{not} produce at least a 25 percentage point (pp) absolute drop in VPR on high-complexity algorithmic tasks, our core hypothesis is falsified. As detailed in Section~\ref{sec:exp}, our controlled evaluation on 36 DafnyBench programs (3 seeds, 216 runs) at $N_{\max}=25$ reveals a nuanced, boundary-setting outcome: OMCPS achieves a statistically resolvable overall VPR gain of $+10.19$ pp (39.81\% to 50.00\%, 95\% CI $[3.70, 17.59]$) and cuts token consumption by 33\%, driven primarily by low-complexity tasks ($+16.67$ pp, CI $[2.78, 33.33]$). On high-complexity tasks, however, the measured difference is $+8.33$ pp (CI $[-5.56, 22.22]$), missing the 25 pp threshold and falsifying the strong claim. We report this outcome transparently alongside budget-scaling, UCB-ablation, and cross-model checks, establishing an empirical baseline for what search-based invariant synthesis currently delivers.
+
+\subsection{Paper Organization}
+
+The remainder of this paper is organized as follows. Section~\ref{sec:related} reviews related literature in neuro-symbolic program synthesis and verifiable code generation \cite{jiang2024survey, sun2024clover}. Section~\ref{sec:method} formalizes the OMCPS architecture, detailing the opaque elicitation pipeline, the MDP formulation, and the MCTS proof synthesis algorithm. Section~\ref{sec:exp} presents our empirical evaluation on DafnyBench, including the main comparison against naive refinement \cite{li2025dafny}, budget sensitivity analysis, UCB-versus-random ablation \cite{misu2024towards}, cross-model evaluation, and threats to validity. Section~\ref{sec:conclusion} concludes with a grounded synthesis of our findings and directions for future research.
+
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Direct Formal Specification: Automated, Search-Based, and Human-in-the-Loop Verification}
+
+The paradigm of Direct Formal Specification prioritizes mathematical assurance by requiring developers to author formal constraints directly in a verification-aware language such as Dafny. As noted in recent surveys on LLMs for code generation \cite{jiang2024survey}, this eliminates the ambiguity of natural language prompts but imposes a steep usability barrier, restricting adoption to formal methods specialists.
+
+Within this paradigm, several works explore fully automated LLM-driven proof synthesis to reduce manual proof effort. DafnyBench \cite{loughridge2024dafnybench} provides a benchmark of 782 Dafny programs for evaluating whether LLMs can synthesize verified implementations and proofs from formal specifications, showing that syntactically valid LLM outputs frequently fail static verification. Similarly, Laurel \cite{mugnier2024laurel} targets automated generation of Dafny assertions and loop invariants from verifier error locations. While effective on simpler tasks, purely automated single-thread prompting struggles to converge as proof depth grows.
+
+To address this brittleness, search-based methodologies combine LLMs with structured exploration. Brandfonbrener et al.~\cite{brandfonbrener2024verified} demonstrate that pairing MCTS with LLMs improves verified multi-step synthesis by treating verifier feedback as a deterministic reward signal. However, these search heuristics have been studied primarily under direct formal specification, where users still author or inspect formal code. When automated and search-based methods fail, direct-specification systems fall back on human-in-the-loop proof engineering \cite{jiang2024survey}, motivating frameworks like OMCPS that seek to bring structured proof search into an opaque, natural-language-mediated workflow.
+
+\subsection{Opaque LLM-Mediated Elicitation: Automated Proofs and Translation Mechanisms}
+
+Opaque LLM-Mediated Elicitation hides the formal intermediate representation (e.g., Dafny) entirely from the end-user. An LLM translates natural language intent into formal specifications and confirms intent through natural language summaries, maximizing accessibility while preserving a formal verification backbone. Existing opaque systems rely primarily on naive automated refinement loops for proof generation and differ chiefly in how verified intermediate code is translated to the target language.
+
+Li et al.~\cite{li2025dafny} introduce a chatbot prototype that uses Dafny as an invisible verification-aware intermediate language. From a user prompt, the LLM produces a Dafny specification and enters a sequential refinement loop driven by Dafny verifier error messages. Upon verification, the system invokes a \emph{verified compiler backend} (the official Dafny-to-Python compiler) to deterministically preserve correctness \cite{li2025dafny}. Two limitations arise: first, the compiled Python code is often non-idiomatic and depends on custom runtime libraries; second, the naive refinement loop struggles to converge on complex algorithmic tasks requiring multi-clause loop invariants \cite{jiang2024survey}.
+
+To improve target-code readability, Clover \cite{sun2024clover} introduces \emph{LLM-assisted semantic translation} coupled with closed-loop consistency checking among code, formal specifications, and natural language docstrings. While Clover improves idiomaticity, both Li et al.~\cite{li2025dafny} and Clover \cite{sun2024clover} rely on unstructured LLM refinement for proof synthesis, as illustrated in Figure~\ref{fig:opaque_pipeline}. OMCPS directly targets this proof-synthesis stage by replacing naive refinement with MCTS while retaining the opaque elicitation interface.
+
+\begin{figure}[!htbp]
+    \centering
+    \begin{tikzpicture}[
+        scale=0.78, transform shape,
+        node distance=1.1cm and 1.1cm,
+        box/.style={draw=primary, rectangle, rounded corners, align=center, minimum width=2.3cm, minimum height=1.0cm, fill=softbg, font=\small},
+        arrow/.style={-{Stealth[length=2.5mm]}, thick, draw=primary}
+    ]
+        \node[box] (user) {User Prompt\\(Natural Language)};
+        \node[box, right=of user] (spec) {Opaque Spec\\Generation (LLM)};
+        \node[box, right=of spec] (loop) {Automated Proof\\Synthesis Loop};
+        \node[box, below=of loop] (verifier) {Formal Verifier\\(e.g., Dafny)};
+        \node[box, right=of loop] (translation) {Target Translation\\\cite{li2025dafny, sun2024clover}};
+        \node[box, right=of translation] (output) {Verified\\Target Code};
+
+        \draw[arrow] (user) -- (spec);
+        \draw[arrow] (spec) -- (loop);
+        \draw[arrow] ([xshift=-0.25cm]loop.south) -- node[left, font=\footnotesize] {Candidate} ([xshift=-0.25cm]verifier.north);
+        \draw[arrow] ([xshift=0.25cm]verifier.north) -- node[right, font=\footnotesize] {Errors} ([xshift=0.25cm]loop.south);
+        \draw[arrow] (loop) -- node[above, font=\footnotesize] {Verified IR} (translation);
+        \draw[arrow] (translation) -- (output);
+
+        \node[draw=primary, dashed, rounded corners, fit=(spec) (loop) (verifier), inner sep=0.35cm, label=above:\textbf{\small Opaque Formal Environment}] {};
+    \end{tikzpicture}
+    \caption{Architecture of Opaque LLM-Mediated Elicitation pipelines. The user interacts purely in natural language, while the formal specification and automated proof synthesis remain hidden.}
+    \label{fig:opaque_pipeline}
+\end{figure}
+
+\subsection{Transparent Interactive Synthesis: Balancing Usability and Verified Compilation}
+
+A third point in the neuro-symbolic verification design space is \emph{Transparent Interactive Synthesis}, which exposes the generated formal specification (e.g., Dafny code) to the user for joint refinement before verification and translation. Misu et al.~\cite{misu2024towards} study prompt engineering and interactive search-based methodologies for synthesizing verified Dafny methods, allowing users to inspect preconditions, postconditions, and invariants and supply corrective feedback.
+
+Transparent interactive systems offer strong educational value and direct intent alignment, since formal-methods-literate users can spot specification errors that natural language summaries might obscure \cite{misu2024towards}. However, they assume partial formal literacy, excluding mainstream developers who cannot audit Dafny specifications. Moreover, relying on human intervention to escape verification dead-ends limits autonomous scalability. OMCPS therefore adopts an opaque elicitation interface paired with autonomous MCTS proof search, while acknowledging in Section~\ref{sec:conclusion} that hybrid semi-transparent interfaces and semantic translation remain important complementary directions.
+
+\section{The Proposed Method}
+\label{sec:method}
+
+\subsection{Overview of Opaque Monte Carlo Proof Synthesis (OMCPS)}
+
+OMCPS is a neuro-symbolic architecture designed to decouple probabilistic LLM generation from deterministic formal verification \cite{li2025dafny, sun2024clover, brandfonbrener2024verified}. Formally, OMCPS maps a user's natural language prompt $\mathcal{U}$ to a verified target-language implementation $\mathcal{T}$. Let $\pi_\theta$ denote the policy LLM, $\mathcal{V}$ the formal verifier (Dafny), and $\mathcal{C}$ the verified compiler backend. The end-to-end architecture comprises three phases (Figure~\ref{fig:omcps_arch}):
+\begin{enumerate}
+    \item \textbf{Opaque Specification Elicitation:} The policy LLM maps $\mathcal{U}$ to a formal specification $S$ and an initial unverified implementation $C_0$, $(S, C_0) \sim \pi_\theta(\mathcal{U})$, confirmed with the user via a natural language summary while hiding the formal IR.
+    \item \textbf{Search-Based Proof Synthesis:} Rather than relying solely on sequential updates $C_{t+1} = \pi_\theta(C_t, \mathcal{V}(S, C_t))$, OMCPS formulates invariant and proof synthesis as a deterministic Markov Decision Process (MDP) and applies MCTS over candidate proof states to locate a verified program $C^*$ satisfying $\mathcal{V}(S, C^*) = \top$.
+    \item \textbf{Deterministic Translation:} Upon verification, the verified compiler deterministically emits target code $\mathcal{T} = \mathcal{C}(C^*)$.
+\end{enumerate}
+
+In our empirical study (Section~\ref{sec:exp}), we isolate Phase~2 directly on DafnyBench loop-invariant scaffolds so that search performance is measured cleanly without conflating elicitation ambiguity or compiler runtime overhead.
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[
+    scale=0.85, transform shape,
+    node distance=1.2cm and 1.4cm,
+    box/.style={rectangle, draw=primary, thick, minimum width=2.8cm, minimum height=1.1cm, align=center, rounded corners, fill=softbg, font=\small},
+    arrow/.style={-{Stealth[length=2.5mm]}, thick, draw=primary}
+]
+    \node[box] (user) {Natural Language\\Prompt ($\mathcal{U}$)};
+    \node[box, right=of user] (opaque) {Opaque Elicitation\\$\pi_\theta(\mathcal{U}) \to (S, C_0)$};
+    \node[box, right=of opaque] (mcts) {MCTS Proof\\Synthesis ($\mathcal{V}$)};
+    \node[box, below=of mcts] (compiler) {Verified Compiler\\Backend ($\mathcal{C}$)};
+    \node[box, left=of compiler] (target) {Target Code\\$\mathcal{T} = \mathcal{C}(C^*)$};
+
+    \draw[arrow] (user) -- (opaque);
+    \draw[arrow] (opaque) -- node[above, font=\footnotesize] {Spec $S$} (mcts);
+    \draw[arrow] (mcts) -- node[right, font=\footnotesize] {Verified $C^*$} (compiler);
+    \draw[arrow] (compiler) -- (target);
+    \draw[arrow, dashed] (target) -| node[near start, above, font=\footnotesize] {High-Assurance Guarantee} (user);
+\end{tikzpicture}
+\caption{High-level architecture of the Opaque Monte Carlo Proof Synthesis (OMCPS) framework. Probabilistic LLM generation is bounded by the deterministic verifier $\mathcal{V}$ inside the MCTS loop, keeping the formal intermediate representation hidden from the end-user.}
+\label{fig:omcps_arch}
+\end{figure}
+
+\subsection{Framework Components}
+
+\subsubsection{Opaque LLM-Mediated Specification Elicitation}
+Given a natural language prompt $U$, the policy LLM $\pi_\theta$ generates a formal Dafny specification $S_{\text{dafny}} \sim \pi_\theta(S \mid U)$ \cite{li2025dafny}. Because the user is not expected to audit $S_{\text{dafny}}$, a summarization step $\pi_\phi$ produces a natural language summary $M \sim \pi_\phi(M \mid S_{\text{dafny}})$ inspired by closed-loop consistency checking \cite{sun2024clover}. Proceeding only after the user approves $M$ preserves usability while fixing formal constraints prior to proof search \cite{jiang2024survey}.
+
+\subsubsection{Verification-Aware Intermediate Representation}
+Dafny serves as the verification-aware IR. A candidate program is a tuple $C = (S_{\text{dafny}}, I_{\text{dafny}}, P_{\text{dafny}})$ combining specification, implementation, and proof annotations (loop invariants and assertions). The verifier acts as a deterministic check:
+\begin{equation}
+    \mathcal{V}(C) =
+    \begin{cases}
+      1 & \text{if } I_{\text{dafny}} \text{ satisfies } S_{\text{dafny}} \text{ given } P_{\text{dafny}}, \\
+      0 & \text{otherwise (yielding error trace } E\text{)}.
+    \end{cases}
+\end{equation}
+Enforcing $\mathcal{V}(C) = 1$ before compilation prevents logically unsound LLM outputs from reaching the target language \cite{loughridge2024dafnybench}.
+
+\subsubsection{Verified Compiler Backend for Target Translation}
+Once a verified program $C^*$ is obtained ($\mathcal{V}(C^*) = 1$), a deterministic compiler backend $\mathcal{C}$ translates the verified Dafny AST into target code $\text{Code}_{\text{target}} = \mathcal{C}(C^*)$ (e.g., Python) \cite{li2025dafny}. Relying on $\mathcal{C}$ rather than unconstrained LLM translation preserves verified semantics across compilation. Figure~\ref{fig:framework_components} summarizes the component data flow.
+
+\begin{figure}[!htbp]
+    \centering
+    \begin{tikzpicture}[
+        scale=0.82, transform shape,
+        node distance=1.2cm and 1.2cm,
+        box/.style={draw=primary, rectangle, rounded corners, minimum width=2.6cm, minimum height=1.0cm, align=center, fill=softbg, font=\small},
+        arrow/.style={-{Stealth[length=2.5mm]}, thick, draw=primary}
+    ]
+    \node[box, fill=green!8] (user) {User Prompt\\$U$};
+    \node[box, right=of user] (elicitation) {Opaque Elicitation\\$\pi_\theta(U) \to S_{\text{dafny}}$};
+    \node[box, right=of elicitation] (ir) {Dafny IR\\$C = (S, I, P)$};
+    \node[box, below=of ir, fill=red!8] (verifier) {Strict Verifier\\$\mathcal{V}(C) \in \{0,1\}$};
+    \node[box, left=of verifier] (compiler) {Verified Compiler\\$\mathcal{C}(C^*)$};
+    \node[box, left=of compiler, fill=green!8] (target) {Target Code\\$\text{Code}_{\text{target}}$};
+
+    \draw[arrow] (user) -- (elicitation);
+    \draw[arrow] (elicitation) -- (ir);
+    \draw[arrow] (ir) -- (verifier);
+    \draw[arrow] (verifier) -- node[above, font=\footnotesize] {$\mathcal{V}=1$} (compiler);
+    \draw[arrow] (compiler) -- (target);
+    \draw[arrow, dashed] (verifier.east) -- ++(0.9,0) |- node[pos=0.25, right, font=\footnotesize] {$\mathcal{V}=0$ (Errors)} (ir.east);
+    \end{tikzpicture}
+    \caption{Data flow across the OMCPS framework components. Formal verification and error-driven search occur opaquely inside the intermediate representation layer.}
+    \label{fig:framework_components}
+\end{figure}
+
+\subsection{Search and Learning Mechanism: MCTS for Proof Synthesis}
+\label{sec:mcts}
+
+\subsubsection{State Space and Action Formulation}
+We formulate proof synthesis as a deterministic MDP $\mathcal{M} = (\mathcal{S}, \mathcal{A}, \mathcal{T}, \mathcal{R})$:
+\begin{itemize}
+    \item \textbf{State Space ($\mathcal{S}$):} A state $s \in \mathcal{S}$ is a candidate Dafny program assigning one boolean expression from a candidate pool to each invariant slot $i \in \{0, \dots, m-1\}$. Crucially, rather than climbing upward from an all-empty assignment—which exhausts the verification budget before filling all slots when $m \ge 5$—our instantiation initializes the root state $s_0$ with the policy LLM's complete first-choice proposal across all slots.
+    \item \textbf{Action Space ($\mathcal{A}$):} An action $a \in \mathcal{A}$ is a single-slot mutation that replaces the invariant expression at one slot $i$ with an alternative candidate from that slot's pool (or a newly refined candidate proposed by $\pi_\theta$).
+    \item \textbf{Transition Function ($\mathcal{T}$):} $\mathcal{T}: \mathcal{S} \times \mathcal{A} \to \mathcal{S}$ deterministically substitutes the selected expression into the program scaffold and caches verifier results by state tuple to avoid redundant Dafny invocations.
+\end{itemize}
+
+\subsubsection{Policy LLM for Node Expansion and Periodic Refinement}
+The policy LLM $\pi_\theta$ seeds each invariant slot with $k=3$ diverse candidate expressions conditioned on the program structure, loop guards, and postconditions, strictly filtering out verification bypasses (\texttt{assume}, \texttt{\{:axiom\}}, \texttt{\{:verify false\}}, \texttt{\{:extern\}}). During MCTS exploration, each tree node expands via untried single-slot mutations from the current pool (Figure~\ref{fig:mcts_expansion}). Every five verifier invocations, if the LLM request budget $L_{\max}$ has not been exhausted, OMCPS queries $\pi_\theta$ with the best state's Dafny error trace to append fresh, deduplicated candidates to the slot pools, dynamically expanding the action space \cite{mugnier2024laurel, brandfonbrener2024verified}.
+
+\begin{figure}[!htbp]
+    \centering
+    \begin{tikzpicture}[
+        scale=0.88, transform shape,
+        node distance=1.1cm and 1.6cm,
+        state/.style={rectangle, draw=primary, thick, fill=softbg, text width=3.3cm, align=center, rounded corners, minimum height=0.95cm, font=\small},
+        action/.style={-{Stealth[length=2.3mm]}, thick, draw=primary}
+    ]
+        \node[state] (s0) {$s_0$: Complete Initial Proposal};
+        \node[state, below left=of s0] (s1) {$s_1$: Mutate Slot $i$ to $c_{i,1}$};
+        \node[state, below right=of s0] (s2) {$s_2$: Mutate Slot $j$ to $c_{j,2}$};
+        \node[state, below=of s1, fill=green!10] (s3) {$s_3$: Verified Program ($\mathcal{R}=1$)};
+
+        \draw[action] (s0) -- node[above left, font=\footnotesize] {$a_1$} (s1);
+        \draw[action] (s0) -- node[above right, font=\footnotesize] {$a_2$} (s2);
+        \draw[action] (s1) -- node[left, font=\footnotesize] {$a_3$} (s3);
+    \end{tikzpicture}
+    \caption{MCTS node expansion over single-slot invariant mutations starting from the policy LLM's complete initial proposal $s_0$, guided by deterministic verifier rewards.}
+    \label{fig:mcts_expansion}
+\end{figure}
+
+\subsubsection{Verifier-Driven Reward Function and UCB Selection}
+For any state $s$, let $E(s) \ge 0$ denote the number of distinct verification errors reported by Dafny. The deterministic reward $\mathcal{R}: \mathcal{S} \to [0, 1]$ implemented in our evaluation harness is:
+\begin{equation}
+    \mathcal{R}(s) =
+    \begin{cases}
+      1 & \text{if } E(s) = 0 \text{ (full verification)}, \\
+      \dfrac{1}{1 + E(s)} & \text{if } E(s) > 0 \text{ (intermediate state)}, \\
+      0 & \text{if solver timeout or unknown status}.
+    \end{cases}
+    \label{eq:reward}
+\end{equation}
+Full verification yields $\mathcal{R}(s) = 1$ and immediately terminates the search. Intermediate states receive a smooth, bounded reward inversely proportional to the error count, avoiding division-by-zero edge cases when $E(s_0)$ varies across programs. During tree traversal, OMCPS selects child nodes using the Upper Confidence Bound (UCB) rule:
+\begin{equation}
+    \text{UCB}(v) = \frac{W(v)}{N(v)} + c \sqrt{\frac{\ln\!\big(N(\text{parent}(v)) + 1\big)}{N(v)}},
+    \label{eq:ucb}
+\end{equation}
+where $W(v)$ is the cumulative backpropagated reward, $N(v)$ is the visit count, and $c = 1.2$ balances exploitation of low-error partial proofs against exploration of alternative slot mutations.
+
+\subsection{Final Algorithm: The OMCPS Pipeline}
+
+\subsubsection{Algorithm Walkthrough}
+Algorithm~1 formalizes the complete OMCPS pipeline. After opaque elicitation produces the formal specification and initial implementation (or, in our benchmark harness, a DafnyBench loop-invariant scaffold), the policy LLM seeds the slot candidate pool $\mathcal{P}$ and forms the complete root state $s_0$. Within the verification budget $N_{\max}$ and LLM request budget $L_{\max}$, each iteration traverses the search tree via UCB, expands an untried single-slot mutation $s'$, evaluates $s'$ with the cached Dafny verifier $\mathcal{V}$, and backpropagates $\mathcal{R}(s')$ to the root. Every five verifications, error-conditioned refinement queries $\pi_\theta$ to enrich $\mathcal{P}$. Whenever $\mathcal{R}(s') = 1$, the verified program $C^*$ is passed to the compiler backend $\mathcal{C}$.
+
+\begin{figure}[!htbp]
+\centering
+\fbox{\begin{minipage}{0.95\linewidth}
+\small
+\textbf{Algorithm 1:} Opaque Monte Carlo Proof Synthesis (OMCPS) \label{alg:omcps}
+\vspace{2pt}\hrule\vspace{4pt}
+\textbf{Input:} Natural language prompt $U$ (or Dafny scaffold), policy LLM $\pi_\theta$, verifier $\mathcal{V}$, compiler $\mathcal{C}$, verifier budget $N_{\max}$, LLM call budget $L_{\max}$, proposals per slot $k$, UCB constant $c = 1.2$.\\
+\textbf{Output:} Verified target code $\text{Code}_{\text{target}}$ (or verified Dafny program $C^*$), or \textsc{Failure}.
+\vspace{3pt}\hrule\vspace{4pt}
+\begin{tabular}{@{}r >{\raggedright\arraybackslash}p{0.92\linewidth}@{}}
+1: & Elicit formal specification and scaffold $(S_{\text{dafny}}, I_{\text{dafny}}) \leftarrow \pi_\theta(U)$ \;\textit{// Opaque elicitation \cite{li2025dafny}} \\
+2: & Seed candidate pool $\mathcal{P} \leftarrow \pi_\theta(\text{scaffold}, k)$ and initialize root $s_0 \leftarrow \text{FullFill}(\mathcal{P})$ \\
+3: & Evaluate $r_0 \leftarrow \mathcal{R}(\mathcal{V}(s_0))$; \textbf{if} $r_0 = 1$ \textbf{then return} $\mathcal{C}(s_0)$ \\
+4: & Initialize search tree $\mathcal{T}$ with root $s_0$, best state $s^* \leftarrow s_0$, counter $\text{since\_ask} \leftarrow 0$ \\
+5: & \textbf{while} $\text{verifier\_calls} < N_{\max}$ \textbf{do} \\
+6: & \quad $v \leftarrow \text{root}(\mathcal{T})$ \\
+7: & \quad \textbf{while} $\text{untried}(v) = \emptyset \land \text{children}(v) \neq \emptyset$ \textbf{do} $v \leftarrow \argmax_{u \in \text{children}(v)} \text{UCB}(u; c)$ \\
+8: & \quad \textbf{if} $\text{untried}(v) \neq \emptyset$ \textbf{then} pop single-slot mutation $s'$ from $\text{untried}(v)$, attach child $v'$ to $v$, set $v \leftarrow v'$ \\
+9: & \quad \textbf{else break} \\
+10: & \quad $r \leftarrow \mathcal{R}(\mathcal{V}(v.\text{state}))$ \;\textit{// Cached Dafny verification \cite{loughridge2024dafnybench}} \\
+11: & \quad Backpropagate $(N \leftarrow N + 1,\; W \leftarrow W + r)$ from $v$ up to $\text{root}(\mathcal{T})$ \\
+12: & \quad \textbf{if} $r > \mathcal{R}(s^*)$ \textbf{then} $s^* \leftarrow v.\text{state}$ \\
+13: & \quad \textbf{if} $r = 1$ \textbf{then return} $\mathcal{C}(v.\text{state})$ \;\textit{// Deterministic verified compilation} \\
+14: & \quad $\text{since\_ask} \leftarrow \text{since\_ask} + 1$ \\
+15: & \quad \textbf{if} $\text{since\_ask} \ge 5 \land \text{llm\_calls} < L_{\max}$ \textbf{then} \\
+16: & \qquad $\text{since\_ask} \leftarrow 0$; query $\pi_\theta(\text{scaffold}, \text{ErrorTrace}(s^*), k)$ and add new candidates to $\mathcal{P}$ \\
+17: & \qquad Refresh $\text{untried}(v)$ with newly available single-slot mutations \\
+18: & \textbf{return} \textsc{Failure} \\
+\end{tabular}
+\end{minipage}}
+\end{figure}
+
+\subsubsection{Complexity and Token Efficiency Considerations}
+The primary monetary cost in neuro-symbolic synthesis is LLM token consumption, whereas Dafny verification runs locally \cite{mugnier2024laurel}. By decoupling candidate generation from verification—querying $\pi_\theta$ only every five verifier calls and reusing cached verifier evaluations—OMCPS shifts work from expensive LLM sampling onto local SMT checks. For a program with $m$ slots and average pool size $k$ per slot, each node has at most $m(k-1)$ single-slot neighbors, and total verifier invocations are strictly bounded by $N_{\max}$ while LLM requests are bounded by $\min(L_{\max}, 1 + \lfloor N_{\max}/5 \rfloor)$. Consequently, at moderate budgets such as $N_{\max}=25$, OMCPS can consume \emph{fewer} tokens than a naive loop that queries the LLM on every failed pass. However, as our budget-scaling measurements in Section~\ref{sec:scaling} demonstrate, token consumption grows roughly linearly with $N_{\max}$ rather than sub-linearly, overtaking the naive baseline by $N_{\max}=100$. Choosing an appropriate operating budget is therefore essential for cost-effective deployment.
+
+\section{Experiments}
+\label{sec:exp}
+
+\subsection{Experimental Setup}
+\label{sec:setup}
+
+\textbf{Dataset.} All experiments are run on DafnyBench \cite{loughridge2024dafnybench}, which contains 782 Dafny programs together with reference solutions. We retain the 406 programs whose reference solution contains a \texttt{while} loop and at least one single-line loop invariant, i.e.\ the subset on which invariant synthesis is actually exercised. From this pool we audited a seeded sample of 44 programs (14 with 1--2 invariants, 14 with 3--4, 16 with 5--10): all 44 reference solutions verify under Dafny~4.11.0, so the benchmark is sound in our environment and the tiers below are well defined. We did \emph{not} include HumanEval: our pipeline verifies Dafny directly and contains no natural-language-to-Python translation stage, hence there is no Pass@1 measurement to report, and we restrict all claims to verification outcomes.
+
+\textbf{Task construction.} For each program we delete every invariant line of the reference solution and replace it with a numbered slot (e.g.\ \texttt{// @@SLOT\_0@@}). The model is shown the program with the holes, the postcondition, the loop guards and the verifier's error messages; it never sees the reference invariants. Each slot holds a pool of candidate expressions, seeded with $k=3$ proposals per slot and extended by later refinements. A \emph{state} assigns one candidate to every slot; the assembled program is written to disk and checked by the real verifier. Two properties of this construction bound what the experiments can show, and we state them up front: (i) the number of slots is taken from the reference solution, so the system is told how many invariants are needed; and (ii) the loop bodies are given, so what is measured is invariant synthesis for a known-correct program, not joint program-and-proof synthesis.
+
+\textbf{Mechanisms.} All mechanisms share the candidate pool, the verifier and the budget, and differ only in how the next state is selected. \emph{Naive refinement} fills every empty slot at once, accepts any candidate that does not lower the verifier's progress score, and---once no fill improves the score---asks the LLM for fresh candidates conditioned on the error message; it terminates when a proposal contributes no unseen candidate or the budget is exhausted. One implementation detail matters for interpretation: it only ever places candidates into \emph{empty} slots, so once every slot is filled the loop can no longer alter the state, and the fresh candidates it requests become unusable. In practice it therefore behaves as one-shot fill followed by verification, and its verifier-call count is correspondingly small. \emph{OMCPS} starts from the LLM's complete proposal, applies UCB selection over single-slot mutations, and backs up the verifier's reward. \emph{Random search} is the ablation: identical start state, identical move set, identical budget, but the next mutation is drawn uniformly instead of by UCB.
+
+\textbf{Budget and accounting.} A run is bounded by $N_{\max}$ verifier invocations and $L_{\max}=10$ LLM requests, with at most 2048 generated tokens per request. For every run we log verifier calls, LLM calls, and the prompt plus completion tokens reported by the API.
+
+\textbf{Protocol.} Each (task, mechanism) pair is executed over several seeds: 3 seeds for the main comparison (216 runs), 2 seeds for the budget scan and the model check, 1 seed for the ablation. Runs are appended to a log keyed by (task, mechanism, seed) and can be resumed, so no run is silently repeated or dropped. The sampling temperature is not pinned---the provider default applies---and the seed replicates partly absorb that noise.
+
+\textbf{Outcomes and statistics.} Every run terminates in exactly one of four states: \emph{verified}, \emph{failed} (the verifier reports errors within budget), \emph{unverifiable} (the verifier exceeds its wall-clock limit, which we confirmed also happens for reference solutions), or \emph{error} (transport or harness fault). VPR is the fraction of runs in the \emph{verified} state. Comparisons are paired by task: we take the per-task difference between mechanisms, average it, and form a percentile bootstrap 95\% CI (4000 resamples). An interval containing zero is read as ``no evidence of a difference''. We do not correct for multiplicity, and we report interval width next to every point estimate, because sample sizes differ across experiments and small samples cannot resolve small effects.
+
+\subsection{Main Comparison at $N_{\max}=25$}
+\label{sec:main}
+
+Table~\ref{tab:empirical_validation} reports the headline comparison on 36 tasks (12 per tier), 3 seeds per (task, mechanism). Overall VPR rises from 39.81\% for naive refinement to 50.00\% for OMCPS, a paired difference of $+10.19$ percentage points with a 95\% CI of $[3.70, 17.59]$; OMCPS wins on 9 tasks, loses on 1 and ties on 26.
+
+\begin{table}[!htbp]
+\centering
+\caption{OMCPS vs.\ naive iterative refinement at $N_{\max}=25$ (36 tasks, 3 seeds, 216 runs). $\Delta$ is the paired per-task difference; cost columns are means per run (Naive\,/\,OMCPS).}
+\label{tab:empirical_validation}
+\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}l r c c r l c c@{}}
+\toprule
+\textbf{Tier} & $n$ & \textbf{Naive (\%)} & \textbf{OMCPS (\%)} & \textbf{$\Delta$ (pp)} & \textbf{95\% CI} & \textbf{Verif.\ calls (N\,/\,O)} & \textbf{Tokens ($10^3$, N\,/\,O)} \\
+\midrule
+Low (1--2 inv.)   & 36  & 69.44 & 86.11 & $+16.67$ & $[2.78, 33.33]$  & 2.83\,/\,5.72  & 2.55\,/\,2.03 \\
+Mid (3--4 inv.)   & 36  & 30.56 & 36.11 & $+5.56$  & $[0.00, 13.89]$  & 5.19\,/\,17.25 & 7.29\,/\,5.45 \\
+High (5--10 inv.) & 36  & 19.44 & 27.78 & $+8.33$  & $[-5.56, 22.22]$ & 5.64\,/\,18.81 & 11.09\,/\,6.49 \\
+\midrule
+All tiers         & 108 & 39.81 & 50.00 & $+10.19$ & $[3.70, 17.59]$  & 4.55\,/\,13.93 & 6.98\,/\,4.66 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+The gain is not uniform across complexity. It is largest and statistically resolvable in the low tier ($+16.67$ pp, CI $[2.78, 33.33]$); in the mid tier it falls to $+5.56$ pp (CI $[0.00, 13.89]$, touching zero) and in the high tier it is $+8.33$ pp (CI $[-5.56, 22.22]$), so the two harder tiers are statistically indistinguishable from each other and from zero. In other words, the advantage of search is concentrated where backtracking matters least, which runs against the expectation that MCTS is the mechanism that unlocks long-horizon invariants: the gap does not grow with difficulty, it collapses from a resolvable $16.67$ pp to an unresolvable $5$--$8$ pp.
+
+We therefore have to state the outcome of the pre-registered test plainly. The hypothesis under test was that MCTS improves VPR on high-complexity tasks by at least 25 absolute points. The measured high-tier difference is $8.33$ pp, with an interval that comfortably includes zero; the threshold is missed by a factor of three and the sign of the effect is not even established at that tier. \emph{The claim that structured search is necessary for complex proofs is not supported by these data.} What the data do support is a smaller and narrower claim: at $N_{\max}=25$, MCTS-guided mutation yields a modest overall improvement which is concentrated on the easiest tier.
+
+The cost profile is the mirror image. OMCPS makes $3.1\times$ as many verifier calls (13.93 vs.\ 4.55 per run) but $33\%$ fewer LLM calls (3.91 vs.\ 5.84) and $33\%$ fewer tokens (4.66k vs.\ 6.98k per run). Since the verifier runs locally while tokens are billed, the trade is economically favourable at this budget---the search substitutes cheap deterministic checks for expensive sampling---and it is the main reason to prefer the mechanism despite the modest VPR gain.
+
+\subsection{Budget Sensitivity}
+\label{sec:scaling}
+
+Table~\ref{tab:scaling} and Figure~\ref{fig:scaling_analysis} vary $N_{\max}\in\{10,25,50,100\}$ on a nested 10-task high-complexity subset (2 seeds, 40 runs per budget). Only one budget level yields a resolvable difference: at $N_{\max}=25$ OMCPS reaches 40.00\% against 20.00\% for naive refinement, $+20.00$ pp with CI $[5.00, 35.00]$. At $N_{\max}=10$ the difference is $+5.00$ pp (CI $[-25.00, 30.00]$), at $50$ it is $+15.00$ pp (CI $[-15.00, 50.00]$) and at $100$ it is $+10.00$ pp (CI $[-10.00, 30.00]$); none of the three excludes zero.
+
+\begin{table}[!htbp]
+\centering
+\caption{Budget sensitivity on the high-complexity subset (10 tasks, 2 seeds, 40 runs per budget). Cost columns are means per run (Naive\,/\,OMCPS).}
+\label{tab:scaling}
+\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}c c c r l c c@{}}
+\toprule
+$N_{\max}$ & \textbf{Naive (\%)} & \textbf{OMCPS (\%)} & \textbf{$\Delta$ (pp)} & \textbf{95\% CI} & \textbf{Verif.\ calls (N\,/\,O)} & \textbf{Tokens ($10^3$, N\,/\,O)} \\
+\midrule
+10  & 25.00 & 30.00 & $+5.00$  & $[-25.00, 30.00]$ & 4.00\,/\,8.25   & 8.63\,/\,2.42 \\
+25  & 20.00 & 40.00 & $+20.00$ & $[5.00, 35.00]$   & 6.35\,/\,17.30  & 10.15\,/\,5.66 \\
+50  & 30.00 & 45.00 & $+15.00$ & $[-15.00, 50.00]$ & 8.65\,/\,31.00  & 10.19\,/\,9.34 \\
+100 & 30.00 & 40.00 & $+10.00$ & $[-10.00, 30.00]$ & 3.85\,/\,67.45  & 10.14\,/\,10.62 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[!htbp]
+    \centering
+    \begin{tikzpicture}
+        \begin{axis}[
+            name=plot1,
+            width=0.45\textwidth,
+            height=4.8cm,
+            symbolic x coords={10,25,50,100},
+            xtick=data,
+            xlabel={Budget ($N_{\max}$, verifier calls)},
+            ylabel={VPR (\%)},
+            ymin=0, ymax=60,
+            grid=major,
+            grid style={dashed, gray!30},
+            legend pos=north west,
+            legend style={font=\scriptsize}
+        ]
+            \addplot[color=primary, mark=square*, thick] coordinates {
+                (10, 30) (25, 40) (50, 45) (100, 40)
+            };
+            \addlegendentry{OMCPS}
+            \addplot[color=red!75!black, mark=triangle*, thick, dashed] coordinates {
+                (10, 25) (25, 20) (50, 30) (100, 30)
+            };
+            \addlegendentry{Naive}
+        \end{axis}
+
+        \begin{axis}[
+            name=plot2,
+            at={(plot1.east)},
+            anchor=west,
+            xshift=1.2cm,
+            width=0.45\textwidth,
+            height=4.8cm,
+            symbolic x coords={10,25,50,100},
+            xtick=data,
+            xlabel={Budget ($N_{\max}$, verifier calls)},
+            ylabel={Verifier calls per run},
+            ymin=0, ymax=80,
+            grid=major,
+            grid style={dashed, gray!30},
+            legend pos=north west,
+            legend style={font=\scriptsize}
+        ]
+            \addplot[color=primary, mark=square*, thick] coordinates {
+                (10, 8.25) (25, 17.30) (50, 31.00) (100, 67.45)
+            };
+            \addlegendentry{OMCPS}
+            \addplot[color=red!75!black, mark=triangle*, thick, dashed] coordinates {
+                (10, 4.00) (25, 6.35) (50, 8.65) (100, 3.85)
+            };
+            \addlegendentry{Naive}
+        \end{axis}
+    \end{tikzpicture}
+    \caption{High-complexity subset: VPR (left) and verifier calls per run (right) as a function of the budget. Only the $N_{\max}=25$ point has a 95\% CI excluding zero; the curves therefore show cost growth, not a demonstrated accuracy trend.}
+    \label{fig:scaling_analysis}
+\end{figure}
+
+Three observations follow. First, the VPR of OMCPS is non-monotone (30, 40, 45, 40\%) and its own confidence intervals overlap across all four budgets, so the shape should not be read as a scaling law; apart from the single resolvable difference at $N_{\max}=25$, the four budgets cannot be separated. Second, the cost of search grows without a matching return: between $N_{\max}=25$ and $100$ the verifier calls of OMCPS rise from 17.30 to 67.45 per run---a factor of $3.9$, and $8.2\times$ its own value at $N_{\max}=10$---while the number of verified runs among the 20 at that budget goes from 8 to 8. Third, the token advantage disappears: OMCPS consumes 2.42k tokens at $N_{\max}=10$ but 10.62k at $N_{\max}=100$, overtaking the naive loop (10.14k) at the largest budget. The token cost of MCTS is therefore approximately linear in the budget rather than sub-linear, and the ``fewer tokens'' result of the previous subsection is a property of the operating point, not of the mechanism.
+
+The naive baseline deserves a separate remark, because its verifier-call count is not monotone either (4.00, 6.35, 8.65, 3.85). This is not a measurement artifact: the loop terminates as soon as a fresh LLM proposal contributes no unseen candidate, so raising $N_{\max}$ beyond roughly $10$ does not buy it more search. Its budget is effectively non-binding, which is precisely why a large $N_{\max}$ does not help it, and also why comparing mechanisms at a nominal budget overstates how much search the baseline actually performs.
+
+Taken together, $N_{\max}=25$ is the largest budget our data justify. Beyond it the verifier cost grows roughly in proportion to the budget while the measured VPR difference neither grows nor becomes resolvable, so extra budget buys search effort rather than proofs.
+
+\subsection{Ablation: UCB Selection vs.\ Random Selection}
+\label{sec:ablation}
+
+Table~\ref{tab:ablation} isolates the contribution of the UCB rule. OMCPS and random search start from the \emph{same} complete assignment (the first candidate proposed for every slot), draw from the same single-slot mutation set, share $N_{\max}=25$, and query the model for fresh candidates at the same cadence (every five verifications); only the node-selection rule differs, UCB versus a uniform draw. The naive loop is structurally different---it fills slots greedily from the empty state---and appears for reference. The subset is 6 high-complexity tasks with a single seed, 18 runs in total, so this experiment is exploratory by construction.
+
+\begin{table}[!htbp]
+\centering
+\caption{Ablation of the selection rule on a 6-task high-complexity subset ($N_{\max}=25$, 1 seed, 18 runs). $\Delta$ is paired against OMCPS.}
+\label{tab:ablation}
+\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}l c c c c c l@{}}
+\toprule
+\textbf{Selection rule} & \textbf{VPR (\%)} & \textbf{Verified} & \textbf{Verif.\ calls} & \textbf{LLM calls} & \textbf{Tokens ($10^3$)} & \textbf{$\Delta$ vs.\ OMCPS} \\
+\midrule
+Naive refinement      & 33.33 & 2/6 & 3.50  & 6.67 & 10.68 & $0.00$ \\
+\textbf{OMCPS (UCB)}  & 33.33 & 2/6 & 17.83 & 4.33 & 6.48  & --- \\
+Random selection      & 66.67 & 4/6 & 12.17 & 2.83 & 4.69  & $+33.33$ $[0.00, 66.67]$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+The point estimate contradicts the rationale of the mechanism. With the same start state, the same moves and the same budget, uniform random selection verifies 4 of 6 tasks where UCB verifies 2, at lower cost (12.17 vs.\ 17.83 verifier calls, 4.69k vs.\ 6.48k tokens). The paired difference is $+33.33$ pp with CI $[0.00, 66.67]$, which does not exclude zero: with six tasks and only two discordant pairs, this sample cannot establish that random search is better.
+
+What it does establish is the absence of evidence in the other direction. We preregistered the ablation as a check that the tree heuristic is doing work; it is not doing measurable work here, and the burden of proof lies with the more complex method. A plausible explanation is structural: with 5--10 slots and three candidates per slot the search tree is shallow and wide, so there is little for a UCB bound to exploit, and early optimistic estimates can lock the search onto a mutation that happened to verify partially. We report this as an open question rather than a result, and we do not claim that random search is the better mechanism.
+
+\subsection{Model Dependence}
+\label{sec:xmodel}
+
+Three policy models were evaluated end-to-end on the same 6-task subset as the ablation, with 2 seeds each (24 runs per model): DeepSeek-Chat, Kimi-k3.1-pro and Qwen3.8-Max. The first two ran with reasoning disabled; Qwen3.8-Max ran with a 512-token reasoning budget, because its unbounded reasoning mode exceeded five minutes per call and consumed the entire generation budget before emitting any answer. Table~\ref{tab:xmodel} gives the numbers.
+
+The three arms do not agree, and the pattern is not monotone in model strength. DeepSeek-Chat verifies 4 of 12 runs under both mechanisms ($0.00$ pp, CI $[-25.00, 25.00]$, 1 win, 1 loss, 4 ties). Kimi-k3.1-pro is the only arm where search helps: 7 of 12 under naive refinement against 10 of 12 under OMCPS, $+25.00$ pp (CI $[0.00, 58.33]$, 2 wins, 0 losses, 4 ties), and the only arm where OMCPS closes both tasks the baseline misses (151 and 202). Qwen3.8-Max has the highest absolute VPR of the three, 66.67\% under both mechanisms ($0.00$ pp, CI $[-33.33, 41.67]$), yet it records 1 win and \emph{2 losses}: on this subset the search rule actively costs it two runs while spending $5.8\times$ the verifier calls of the baseline.
+
+\begin{table}[!htbp]
+\centering
+\caption{Model check on the 6-task high-complexity subset ($N_{\max}=25$, 2 seeds, 24 runs per model). DeepSeek-Chat and Kimi-k3.1-pro ran with reasoning disabled; Qwen3.8-Max ran with a 512-token reasoning budget.}
+\label{tab:xmodel}
+\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}l l c c c c c@{}}
+\toprule
+\textbf{Policy LLM} & \textbf{Mechanism} & \textbf{VPR (\%)} & \textbf{Verified} & \textbf{Verif.\ calls} & \textbf{LLM calls} & \textbf{Tokens ($10^3$)} \\
+\midrule
+DeepSeek-Chat & Naive refinement & 33.33 & 4/12 & 4.75 & 6.25 & 9.52 \\
+DeepSeek-Chat & OMCPS            & 33.33 & 4/12 & 19.08 & 4.50 & 6.71 \\
+\midrule
+Kimi-k3.1-pro & Naive refinement & 58.33 & 7/12 & 3.92 & 4.08 & 6.96 \\
+Kimi-k3.1-pro & OMCPS            & \textbf{83.33} & \textbf{10/12} & 9.25 & 2.25 & 4.45 \\
+\midrule
+Qwen3.8-Max   & Naive refinement & 66.67 & 8/12 & 2.00 & 4.00 & 10.16 \\
+Qwen3.8-Max   & OMCPS            & 66.67 & 8/12 & 11.58 & 3.00 & 6.94 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+No arm's interval excludes zero, and the experiment is underpowered by design: with six paired units the bootstrap interval spans $\pm 25$ pp, so only differences above roughly 35 pp could be detected, and an effect of the size observed in the main comparison (10 pp) would be invisible here. The correct reading is that these small-sample checks are uninformative, not that performance is model-independent; we make no claim of cross-model generalisation.
+
+What separates the arms is not the sign of the effect but whether the baseline leaves anything on the table: on five of the six tasks at least one of the two mechanisms verifies every run, so the maximum attainable difference is small and is realised only where the baseline's one-shot fill happens to fail. That is a property of the task subset as much as of the model, and with six tasks we cannot tell the two apart.
+
+Averaging over the three models would give $+8.33$ pp, a number that no individual arm supports: it is the mean of $0$, $+25$ and $0$. Reporting such an average would manufacture a cross-model claim out of a single arm, which is precisely the failure mode this paper is trying to avoid. The defensible statement is narrower: on one of three policy models, on six tasks, search buys $25$ points and loses nothing; on the other two it buys nothing and, in one case, costs two runs. Cross-model generalisation is therefore neither demonstrated nor refuted---it is untested at a sample size that could resolve it.
+
+\subsection{Threats to Validity}
+\label{sec:limits}
+
+\textbf{The scaffold is easier than the task it stands for.} The number of slots is read off the reference solution, so the system is told how many invariants are needed---information a real deployment would not have. The loop bodies are given as well. Both choices inflate absolute VPR relative to end-to-end proof synthesis, and neither is corrected for in the numbers above.
+
+\textbf{The scaffold does not always reproduce the reference.} Filling the slots with the reference invariants reproduces the reference program byte-for-byte in 84.5\% of the 148 low-tier programs, 80.0\% of the 125 mid-tier programs and 75.2\% of the 133 high-tier programs of the 406-program pool. The remaining cases differ because the scaffold normalises indentation and cannot represent multi-line invariants, so for 15--25\% of the pool the object being verified is a slightly different program than the reference.
+
+\textbf{Some tasks can be verified without any invariant.} Submitting empty strings for all slots verifies 1 of the 36 main-comparison tasks (a low-tier program) and none of the mid- and high-tier tasks. At most $2.8\%$ of the reported VPR is therefore obtainable without synthesising anything.
+
+\textbf{Unverifiable is not failed.} One run of the main comparison (task 335, naive refinement, seed 0) hit the verifier's wall-clock limit and is recorded as \emph{unverifiable} rather than \emph{failed}, since no error was reported for it. The classification is not cosmetic: excluding it raises the naive high-tier VPR from 19.44\% to 20.00\%, i.e.\ it works against the mechanism we favour, so we leave the raw figure in the table and note the difference here. Separately, one audited program (task 613, moving zeroes to the end of an array in place, 8 invariants) does not verify even from its reference solution within 300~s of solver time; this is a solver limitation rather than a search failure, and we excluded that program from all experiments.
+
+\textbf{The baseline is weaker than the name suggests.} As described in Section~\ref{sec:setup}, our naive loop can only write into empty slots; after the first fill it cannot revise a candidate. Measured on the main comparison, 10 of its 12 high-tier runs stop after exactly two verifier calls, i.e.\ they verify the empty state and one fill and then spin on unusable proposals. The comparison reported in Tables~\ref{tab:empirical_validation}--\ref{tab:ablation} is therefore between MCTS and \emph{one-shot fill}, not between MCTS and the iterative refinement of \cite{li2025dafny, sun2024clover}; a baseline that can replace filled slots would be strictly stronger, and part of the measured gap should be attributed to our baseline's construction rather than to search. We did not re-run the experiments with a revising baseline, so the size of that attribution is unknown, and the gap in Table~\ref{tab:empirical_validation} should be read as an upper bound on what search contributes.
+
+\textbf{Statistical power.} The experiments range from 6 to 36 paired units. At the low end the interval half-width is $\pm 25$ pp; at the high end it is $\pm 7$ pp. Effects smaller than the interval width are not detectable, and we have not corrected for the multiplicity of the comparisons reported here. Point estimates computed on different task subsets (20.00\% versus 33.33\% for the same mechanism and budget) move by more than 10 pp, which is itself evidence that subset-level differences of that size are noise.
+
+\textbf{Scope.} One benchmark, one primary policy model for the main comparison (with only a 6-task check on two additional models), one verifier version, no execution-level (Pass@1) check, and a single seed for the ablation. The dependence on the Dafny version is real: SMT solver updates change verification outcomes \cite{li2025dafny}, and all numbers here are tied to Dafny~4.11.0. An unpinned sampling temperature adds further run-to-run variance that our seed replicates only partly absorb. Settling whether structured search helps on hard invariants requires what this study lacks: more paired tasks, several policy models, a revising baseline, and slots that are \emph{discovered} rather than supplied.
+
+\section{Conclusions}
+\label{sec:conclusion}
+
+The rapid adoption of LLMs for code generation has highlighted a persistent reliability barrier: subtle logical errors and hallucinations that non-experts struggle to audit \cite{jiang2024survey}. While opaque neuro-symbolic pipelines shield users from formal syntax by placing Dafny behind a natural language interface \cite{li2025dafny, sun2024clover}, their reliance on naive refinement motivates testing whether structured search can unlock more reliable proof synthesis. This paper formalized \textbf{Opaque Monte Carlo Proof Synthesis (OMCPS)}, modeling loop-invariant synthesis as an MDP solved via MCTS with UCB selection and deterministic Dafny verifier rewards \cite{brandfonbrener2024verified}.
+
+Our controlled evaluation on DafnyBench (Dafny~4.11.0) establishes clear empirical boundaries for this approach. At $N_{\max}=25$, OMCPS raises overall VPR across 36 tasks (216 runs) from 39.81\% to 50.00\% ($+10.19$ pp, 95\% CI $[3.70, 17.59]$) while cutting LLM calls and token consumption by 33\% (4.66k vs.\ 6.98k tokens per run) in exchange for $3.1\times$ more local verifier invocations. However, the accuracy gain is concentrated in the low-complexity tier ($+16.67$ pp, CI $[2.78, 33.33]$) and collapses to an unresolvable $+8.33$ pp (CI $[-5.56, 22.22]$) on high-complexity tasks, failing to meet our pre-registered 25 pp falsifiability threshold. Budget scaling beyond $N_{\max}=25$ increases verifier and token costs approximately linearly without demonstrable VPR improvement, and our exploratory UCB ablation (random selection 4/6 vs.\ UCB 2/6) and 6-task cross-model checks (DeepSeek-Chat 0 pp, Kimi-k3.1-pro $+25.00$ pp, Qwen3.8-Max 0 pp) remain underpowered to establish either tree-heuristic superiority or cross-model generalization.
+
+These findings point directly to concrete priorities for future work:
+\begin{itemize}
+    \item \textbf{Stronger Revising Baselines and Larger Paired Benchmarks:} Re-evaluating MCTS against a true iterative baseline capable of overwriting filled slots—across larger paired task sets and multiple policy models—is necessary to separate the benefit of tree search from the benefit of multi-candidate mutation.
+    \item \textbf{Slot-Free End-to-End Synthesis and Execution Checks:} Removing the reference-derived slot scaffold so the system must discover how many invariants are needed and where to place them, coupled with compiled Python execution checks (Pass@1), will measure full end-to-end utility \cite{loughridge2024dafnybench}.
+    \item \textbf{Hybrid Elicitation and Idiomatic Translation:} Combining opaque summarization with lightweight interactive constraint inspection \cite{misu2024towards} and equivalence-checked LLM semantic translation \cite{sun2024clover} remains essential for bridging mathematical assurance with readable, production-ready code.
+\end{itemize}
+
+\begin{thebibliography}{9}
+
+\bibitem{jiang2024survey}
+J.~Jiang, F.~Wang, J.~Shen, S.~Kim, and S.~Kim, ``A Survey on Large Language Models for Code Generation,'' \emph{arXiv preprint arXiv:2406.00515}, 2024.
+
+\bibitem{loughridge2024dafnybench}
+C.~Loughridge, Q.~Sun, S.~Ahrenbach, F.~Cassano, C.~Sun, Y.~Sheng, A.~Mudide, M.~R.~H.~Misu, N.~Amin, and M.~Tegmark, ``DafnyBench: A Benchmark for Formal Software Verification,'' \emph{arXiv preprint arXiv:2406.08467}, 2024.
+
+\bibitem{mugnier2024laurel}
+E.~Mugnier, E.~A.~Gonzalez, R.~Jhala, N.~Polikarpova, and Y.~Zhou, ``Laurel: Generating Dafny Assertions Using Large Language Models,'' \emph{arXiv preprint arXiv:2405.16792}, 2024.
+
+\bibitem{misu2024towards}
+M.~R.~H.~Misu, C.~V.~Lopes, I.~Ma, and J.~Noble, ``Towards AI-Assisted Synthesis of Verified Dafny Methods,'' \emph{Proceedings of the ACM on Software Engineering}, vol.~1, no.~FSE, pp.~812--835, 2024.
+
+\bibitem{li2025dafny}
+Y.~C.~Li, S.~Zetzsche, and S.~Somayyajula, ``Dafny as Verification-Aware Intermediate Language for Code Generation,'' in \emph{Dafny Workshop}, Denver, CO, USA, Jan. 2025, arXiv:2501.06283.
+
+\bibitem{sun2024clover}
+C.~Sun, Y.~Sheng, O.~Padon, and C.~Barrett, ``Clover: Closed-Loop Verifiable Code Generation,'' in \emph{International Symposium on AI Verification}, Springer, 2024, pp.~134--155.
+
+\bibitem{brandfonbrener2024verified}
+D.~Brandfonbrener, S.~Raja, T.~Prasad, C.~Loughridge, J.~Yang, S.~Henniger, W.~E.~Byrd, R.~Zinkov, and N.~Amin, ``Verified Multi-Step Synthesis Using Large Language Models and Monte Carlo Tree Search,'' \emph{arXiv preprint arXiv:2402.08147}, 2024.
+
+\end{thebibliography}
+
+\end{document}

@@ -40,8 +40,10 @@ import os
 import random
 import statistics
 import sys
+import threading
 import time
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -321,6 +323,12 @@ def main() -> int:
     ap.add_argument("--out-dir", default=None)
     ap.add_argument("--price-in", type=float, default=0.0)
     ap.add_argument("--price-out", type=float, default=0.0)
+    ap.add_argument("--workers", type=int, default=1,
+                    help="Concurrent worker threads (e.g. 16-32 with local vLLM + multi-core CPU)")
+    ap.add_argument("--shared-verifier-cache", action="store_true",
+                    help="Share DafnyVerifier cache across runs (off by default to keep wall_s uncontaminated)")
+    ap.add_argument("--no-artifacts", action="store_true",
+                    help="Skip writing per-call Dafny artifact dirs (keeps runs.jsonl & transcript.jsonl)")
     ap.add_argument("--no-resume", action="store_true")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args()
@@ -343,17 +351,22 @@ def main() -> int:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False, indent=2), file=sys.stderr)
         return 2
     try:
-        verifier = DafnyVerifier(dafny=a.dafny, timeout_s=a.timeout,
-                                 artifacts_dir=str(out_dir / "artifacts"))
+        verifier = DafnyVerifier(
+            dafny=a.dafny, timeout_s=a.timeout,
+            artifacts_dir=None if a.no_artifacts else str(out_dir / "artifacts"),
+            use_cache=a.shared_verifier_cache,
+        )
     except DafnyUnavailable as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False, indent=2), file=sys.stderr)
         return 2
 
     c = client.describe()
+    workers = max(1, int(a.workers))
     print(f"Mode      : {a.mode}")
     print(f"Backend   : {c['backend']} / {c['model']} (temp={c.get('temperature')})")
     print(f"RealModel : {c['is_real_model']}")
     print(f"Dafny     : {verifier.version[:24]}")
+    print(f"Workers   : {workers} (shared_cache={a.shared_verifier_cache})")
     print(f"OutDir    : {out_dir}\n")
 
     lo, hi = STRATA[a.stratum]
@@ -384,41 +397,93 @@ def main() -> int:
     if done:
         print(f"Resuming: skipping {len(done)} completed runs\n")
 
+    jobs: List[Tuple[int, Any, int, str]] = []
     total = len(tasks) * a.seeds * len(mechs)
-    k = 0
-    t0 = time.time()
+    idx = 0
     for task in tasks:
         for seed in range(a.seeds):
             for mech in mechs:
-                k += 1
+                idx += 1
                 key = (task.task_id, mech, seed)
-                if key in done:
-                    continue
-                if not a.quiet:
-                    print(f"  [{k}/{total}] {task.task_id} "
-                          f"({task.complexity}, {task.n_invariants} inv) {mech} seed={seed}",
-                          flush=True)
-                try:
-                    run = run_task(
-                        task, mech, client, verifier, nmax=a.nmax, lmax=a.lmax,
-                        n_per_slot=a.n_per_slot, timeout_s=a.timeout, seed=seed,
-                        mode=a.mode, refine_cadence=a.refine_cadence,
-                        ucb_c=a.ucb_c, pw_alpha=a.pw_alpha, pw_beta=a.pw_beta,
-                    )
-                except ModelCallFailed as exc:
-                    print("\n" + "=" * 58, file=sys.stderr)
-                    print(f"Model call failed, aborting: {exc}", file=sys.stderr)
-                    print(f"Completed runs preserved in {runs_jsonl}", file=sys.stderr)
-                    print("=" * 58, file=sys.stderr)
-                    return 3
-                append_run(runs_jsonl, run, seed)
-                done.add(key)
+                if key not in done:
+                    jobs.append((idx, task, seed, mech))
 
-    rows: List[Dict[str, Any]] = []
-    with runs_jsonl.open(encoding="utf-8") as fh:
-        for line in fh:
-            if line.strip():
-                rows.append(json.loads(line))
+    t0 = time.time()
+    io_lock = threading.Lock()
+    stop_event = threading.Event()
+    completed_count = total - len(jobs)
+
+    def _exec_one(job: Tuple[int, Any, int, str]) -> Optional[Tuple[Tuple[str, str, int], BenchRun]]:
+        job_idx, task, seed, mech = job
+        if stop_event.is_set():
+            return None
+        run = run_task(
+            task, mech, client, verifier, nmax=a.nmax, lmax=a.lmax,
+            n_per_slot=a.n_per_slot, timeout_s=a.timeout, seed=seed,
+            mode=a.mode, refine_cadence=a.refine_cadence,
+            ucb_c=a.ucb_c, pw_alpha=a.pw_alpha, pw_beta=a.pw_beta,
+        )
+        key = (task.task_id, mech, seed)
+        with io_lock:
+            append_run(runs_jsonl, run, seed)
+            done.add(key)
+            nonlocal completed_count
+            completed_count += 1
+            if not a.quiet:
+                mark = "PASS" if run.verified else run.outcome.upper()
+                print(
+                    f"  [{completed_count}/{total}] {task.task_id} "
+                    f"({task.complexity}, {task.n_invariants} inv) {mech} seed={seed} "
+                    f"-> {mark} (v={run.verifier_calls}, l={run.llm_calls}, {run.wall_s:.1f}s)",
+                    flush=True,
+                )
+        return key, run
+
+    if workers == 1:
+        for job in jobs:
+            try:
+                _exec_one(job)
+            except ModelCallFailed as exc:
+                print("\n" + "=" * 58, file=sys.stderr)
+                print(f"Model call failed, aborting: {exc}", file=sys.stderr)
+                print(f"Completed runs preserved in {runs_jsonl}", file=sys.stderr)
+                print("=" * 58, file=sys.stderr)
+                return 3
+    else:
+        first_fail: Optional[ModelCallFailed] = None
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = [pool.submit(_exec_one, job) for job in jobs]
+            for fut in as_completed(futs):
+                try:
+                    fut.result()
+                except ModelCallFailed as exc:
+                    if first_fail is None:
+                        first_fail = exc
+                    stop_event.set()
+        if first_fail is not None:
+            print("\n" + "=" * 58, file=sys.stderr)
+            print(f"Model call failed, aborting: {first_fail}", file=sys.stderr)
+            print(f"Completed runs preserved in {runs_jsonl}", file=sys.stderr)
+            print("=" * 58, file=sys.stderr)
+            return 3
+
+    dedup: Dict[Tuple[str, str, int], Dict[str, Any]] = {}
+    if runs_jsonl.exists():
+        with runs_jsonl.open(encoding="utf-8") as fh:
+            for line in fh:
+                if line.strip():
+                    r = json.loads(line)
+                    dedup[(r["task_id"], r["mechanism"], int(r.get("seed", 0)))] = r
+    task_order = {t.task_id: i for i, t in enumerate(tasks)}
+    mech_order = {m: i for i, m in enumerate(mechs)}
+    rows: List[Dict[str, Any]] = sorted(
+        dedup.values(),
+        key=lambda r: (
+            task_order.get(r["task_id"], 10**9),
+            int(r.get("seed", 0)),
+            mech_order.get(r["mechanism"], 10**9),
+        ),
+    )
     if not rows:
         print("No runs recorded.", file=sys.stderr)
         return 1
@@ -430,6 +495,17 @@ def main() -> int:
         )
         for m in mechs
     }
+    by_stratum: Dict[str, Dict[str, Any]] = {}
+    for st in ("low", "mid", "high"):
+        st_rows = [r for r in rows if r.get("complexity") == st]
+        if st_rows:
+            by_stratum[st] = {
+                m: summarize_mechanism(
+                    [r for r in st_rows if r["mechanism"] == m],
+                    price_in=a.price_in, price_out=a.price_out,
+                )
+                for m in mechs
+            }
     cmp_a, _, cmp_b = a.compare.partition(":")
     cmp_a = cmp_a.strip() or "iterative_repair"
     cmp_b = cmp_b.strip() or "el_mcts"
@@ -454,6 +530,7 @@ def main() -> int:
         "task_ids": [t.task_id for t in tasks],
         "seeds": a.seeds,
         "nmax": a.nmax, "lmax": a.lmax,
+        "workers": workers,
         "hyperparams": {
             "refine_cadence": a.refine_cadence,
             "ucb_c": a.ucb_c, "pw_alpha": a.pw_alpha, "pw_beta": a.pw_beta,
@@ -461,6 +538,7 @@ def main() -> int:
         },
         "wall_seconds": round(time.time() - t0, 1),
         "by_mechanism": by_mech,
+        "by_stratum": by_stratum,
         "paired": paired,
         "cost": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
                  "total_tokens": total_tokens, "price_in": a.price_in,

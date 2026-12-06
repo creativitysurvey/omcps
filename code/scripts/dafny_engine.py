@@ -29,6 +29,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -323,8 +324,9 @@ class DafnyVerifier:
 
     def __init__(self, dafny: Optional[str] = None, timeout_s: float = 60.0,
                  artifacts_dir: Optional[str] = None, extra_args: Sequence[str] = (),
-                 strict: bool = True):
+                 strict: bool = True, use_cache: bool = True):
         self.strict = strict
+        self.use_cache = bool(use_cache)
         self.timeout_s = float(timeout_s)
         self.extra_args = tuple(extra_args)
         self.artifacts_dir = Path(artifacts_dir) if artifacts_dir else None
@@ -335,6 +337,7 @@ class DafnyVerifier:
         self.total_elapsed = 0.0
         self._cache: Dict[Tuple, DafnyResult] = {}
         self._version: Optional[str] = None
+        self._lock = threading.Lock()
 
         try:
             self.dafny = discover_dafny(dafny)
@@ -346,17 +349,18 @@ class DafnyVerifier:
     # ---- 版本 ----
     @property
     def version(self) -> str:
-        if self._version is None:
-            if not self.dafny:
-                self._version = "unavailable"
-            else:
-                try:
-                    out = subprocess.run([self.dafny, "--version"], capture_output=True,
-                                         text=True, timeout=60)
-                    self._version = (out.stdout or out.stderr).strip().splitlines()[0]
-                except Exception as exc:  # noqa: BLE001
-                    self._version = f"unknown ({type(exc).__name__})"
-        return self._version
+        with self._lock:
+            if self._version is None:
+                if not self.dafny:
+                    self._version = "unavailable"
+                else:
+                    try:
+                        out = subprocess.run([self.dafny, "--version"], capture_output=True,
+                                             text=True, timeout=60)
+                        self._version = (out.stdout or out.stderr).strip().splitlines()[0]
+                    except Exception as exc:  # noqa: BLE001
+                        self._version = f"unknown ({type(exc).__name__})"
+            return self._version
 
     # ---- 缓存键:任何影响结果的东西都要进键 ----
     def _key(self, source: str, timeout_s: float) -> Tuple:
@@ -376,12 +380,14 @@ class DafnyVerifier:
         t = float(timeout_s if timeout_s is not None else self.timeout_s)
         src_sha = hashlib.sha256(source.encode("utf-8")).hexdigest()
         key = self._key(source, t)
-        if key in self._cache:
-            self.cache_hits += 1
-            return self._cache[key]
+        with self._lock:
+            if self.use_cache and key in self._cache:
+                self.cache_hits += 1
+                return self._cache[key]
+            self.calls += 1
+            call_id = self.calls
+            stamp = f"{int(time.time()*1000)}_{call_id:06d}_{label}"
 
-        self.calls += 1
-        stamp = f"{int(time.time()*1000)}_{self.calls:04d}_{label}"
         workdir = (self.artifacts_dir / stamp) if self.artifacts_dir else None
         if workdir:
             workdir.mkdir(parents=True, exist_ok=True)
@@ -411,7 +417,6 @@ class DafnyVerifier:
             out = (exc.stdout or b"").decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
             err = (exc.stderr or b"").decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
         elapsed = time.time() - t0
-        self.total_elapsed += elapsed
 
         if timed_out:
             status, vc, ec, errs, warns = "unknown", 0, 0, [], []
@@ -436,7 +441,10 @@ class DafnyVerifier:
             except OSError:
                 pass
 
-        self._cache[key] = res
+        with self._lock:
+            self.total_elapsed += elapsed
+            if self.use_cache:
+                self._cache[key] = res
         return res
 
     # ---- 报告 ----

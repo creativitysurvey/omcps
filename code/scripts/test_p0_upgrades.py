@@ -434,6 +434,48 @@ class TestP0Upgrades(unittest.TestCase):
         self.assertTrue(pc["ci_excludes_zero"])
         self.assertLess(pc["sign_test_p"], 0.05)
 
+    def test_11_thread_safe_transcript_and_paper_aggregator(self):
+        import tempfile
+        from concurrent.futures import ThreadPoolExecutor
+        from aggregate_paper_tables import build_rq1_and_rq5, build_rq2
+        from dafny_engine import DafnyVerifier
+
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td) / "transcript.jsonl"
+            tr = Transcript(str(tp))
+            def _write(i: int) -> None:
+                tr.record(
+                    "propose", f"prompt-{i}",
+                    LLMResult(text=f"resp-{i}", model="m", prompt_tokens=10, completion_tokens=5),
+                )
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                list(pool.map(_write, range(40)))
+            lines = [json.loads(l) for l in tp.read_text(encoding="utf-8").splitlines() if l.strip()]
+            self.assertEqual(len(lines), 40)
+            self.assertEqual(tr.stats()["calls"], 40)
+            self.assertEqual(tr.stats()["total_tokens"], 600)
+
+        v = DafnyVerifier(dafny="/nonexistent/dafny", strict=False, use_cache=False)
+        self.assertFalse(v.use_cache)
+
+        mock_rows = []
+        for i in range(6):
+            for mech, ok in (("iterative_repair", i < 2), ("el_mcts", i < 5), ("mcts_uniform", i < 3)):
+                mock_rows.append({
+                    "task_id": f"t{i}", "complexity": "high", "mechanism": mech,
+                    "verified": ok, "outcome": "verified" if ok else "failed",
+                    "failure_category": "verified" if ok else "invariant_maint",
+                    "verifier_calls": 10, "llm_calls": 3, "prompt_tokens": 500,
+                    "completion_tokens": 200, "wall_s": 2.0, "max_tree_depth": 2,
+                })
+        rq1_l, rq5_l, rq1_s = build_rq1_and_rq5({"runs": mock_rows})
+        rq2_l, rq2_s = build_rq2({"runs": mock_rows})
+        self.assertTrue(any("EL-MCTS (Ours)" in l for l in rq1_l))
+        self.assertTrue(any("EL-MCTS" in l for l in rq5_l))
+        self.assertTrue(any("MCTS-Uniform" in l for l in rq2_l))
+        self.assertIn("high", rq1_s["rq1_by_stratum"])
+        self.assertIn("el_mcts", rq2_s)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

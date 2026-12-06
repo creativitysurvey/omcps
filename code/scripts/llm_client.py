@@ -31,6 +31,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -82,32 +83,35 @@ class Transcript:
         self.n = 0
         self.prompt_tokens = 0
         self.completion_tokens = 0
+        self._lock = threading.Lock()
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def record(self, kind: str, prompt: str, res: LLMResult, extra: Optional[Dict] = None) -> None:
-        self.n += 1
-        self.prompt_tokens += res.prompt_tokens
-        self.completion_tokens += res.completion_tokens
-        if not self.path:
-            return
-        row = {
-            "n": self.n, "kind": kind, "ts": time.time(),
-            "prompt": prompt, "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest()[:16],
-            "response": res.text, "model": res.model, "backend": res.backend,
-            "prompt_tokens": res.prompt_tokens, "completion_tokens": res.completion_tokens,
-            "replayed": res.replayed, "fixture": res.fixture,
-        }
-        if extra:
-            row.update(extra)
-        with self.path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        with self._lock:
+            self.n += 1
+            self.prompt_tokens += res.prompt_tokens
+            self.completion_tokens += res.completion_tokens
+            if not self.path:
+                return
+            row = {
+                "n": self.n, "kind": kind, "ts": time.time(),
+                "prompt": prompt, "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest()[:16],
+                "response": res.text, "model": res.model, "backend": res.backend,
+                "prompt_tokens": res.prompt_tokens, "completion_tokens": res.completion_tokens,
+                "replayed": res.replayed, "fixture": res.fixture,
+            }
+            if extra:
+                row.update(extra)
+            with self.path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     def stats(self) -> Dict[str, Any]:
-        return {"calls": self.n, "prompt_tokens": self.prompt_tokens,
-                "completion_tokens": self.completion_tokens,
-                "total_tokens": self.prompt_tokens + self.completion_tokens,
-                "path": str(self.path) if self.path else None}
+        with self._lock:
+            return {"calls": self.n, "prompt_tokens": self.prompt_tokens,
+                    "completion_tokens": self.completion_tokens,
+                    "total_tokens": self.prompt_tokens + self.completion_tokens,
+                    "path": str(self.path) if self.path else None}
 
 
 # ---------------------------------------------------------------------------
@@ -414,13 +418,17 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="模型接入自检")
     ap.add_argument("--backend", default="auto")
     ap.add_argument("--model", default="")
+    ap.add_argument("--base-url", default="")
+    ap.add_argument("--api-key-env", default="OMCPS_API_KEY")
+    ap.add_argument("--temperature", type=float, default=None)
     ap.add_argument("--replay", default=None)
     ap.add_argument("--fixture", default=None)
     ap.add_argument("--prompt", default="Reply with exactly: OK")
     a = ap.parse_args()
     try:
         c = LLMClient(backend=a.backend, model=a.model, replay_path=a.replay,
-                      fixture_path=a.fixture)
+                      fixture_path=a.fixture, base_url=a.base_url,
+                      api_key_env=a.api_key_env, temperature=a.temperature)
     except ModelUnavailable as exc:
         print(json.dumps({"available": False, "error": str(exc)}, ensure_ascii=False, indent=2))
         raise SystemExit(2)

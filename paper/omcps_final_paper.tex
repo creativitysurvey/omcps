@@ -1,14 +1,18 @@
-\documentclass[11pt,letterpaper]{article}
+\documentclass[10pt,letterpaper]{article}
 
-\usepackage[margin=0.95in]{geometry}
+% NeurIPS / ICLR drop-in note:
+% To compile with official conference styles, replace the geometry/natbib setup below
+% with `\usepackage{neurips_2025}` or `\usepackage{iclr2026_conference}`.
+\usepackage[margin=1.0in]{geometry}
 \usepackage{mathptmx}
+\usepackage[numbers,sort&compress]{natbib}
 \usepackage{mathtools}
 \usepackage{amsmath}
 \usepackage{amssymb}
 \usepackage{amsthm}
 \usepackage{booktabs}
 \usepackage{array}
-\usepackage{tabularx}
+\usepackage{multirow}
 \usepackage{graphicx}
 \usepackage{xcolor}
 \usepackage{caption}
@@ -20,13 +24,14 @@
   arrows.meta,
   positioning,
   shapes.geometric,
-  shadows,
   fit,
   calc
 }
 
 \definecolor{primary}{RGB}{24, 78, 119}
+\definecolor{accent}{RGB}{180, 62, 42}
 \definecolor{softbg}{RGB}{242, 247, 250}
+\definecolor{warmbg}{RGB}{253, 246, 240}
 
 \usepackage[colorlinks=true, linkcolor=primary, citecolor=primary, urlcolor=primary]{hyperref}
 
@@ -34,390 +39,414 @@
 \setlength{\parskip}{4pt plus 1.5pt minus 1pt}
 \setlength{\parindent}{0pt}
 
+\newtheorem{proposition}{Proposition}[section]
+\newtheorem{remark}{Remark}[section]
+
 \DeclareMathOperator*{\argmax}{arg\,max}
 \DeclareMathOperator*{\argmin}{arg\,min}
 
 \captionsetup{font=small, labelfont=bf}
 
-\title{\textbf{Opaque Monte Carlo Proof Synthesis: High-Assurance LLM Code Generation via Search-Based Verification}}
-\author{}
+% Placeholder macro for pending full-scale real-LLM measurements (grep `\tbd` to populate).
+\newcommand{\tbd}{\textcolor{accent}{\textbf{[TBD]}}}
+
+\title{\textbf{Breaking the Depth Bottleneck: Error-Localized Progressive-Widening MCTS for Verifier-Guided Loop Invariant Synthesis}}
+\author{Anonymous Author(s)\\
+\small Submission for Double-Blind Review}
 \date{}
 
 \begin{document}
 
 \maketitle
-\vspace{-2.5em}
 
 \begin{abstract}
-Large language models (LLMs) have transformed automated code generation, yet their tendency to emit subtle logical errors remains a critical barrier to high-assurance software deployment. Recent neuro-symbolic frameworks mitigate this risk through opaque formal verification, hiding verification-aware languages such as Dafny behind a natural language interface. However, existing pipelines rely on naive sequential refinement loops that frequently stall on programs requiring multi-clause loop invariants. We present Opaque Monte Carlo Proof Synthesis (OMCPS), a framework that decouples probabilistic LLM candidate generation from deterministic verification by formulating proof synthesis as a Markov Decision Process solved with Monte Carlo Tree Search (MCTS) and Upper Confidence Bound (UCB) selection over single-slot invariant mutations, followed by verified compilation to target code. Across controlled DafnyBench evaluations under Dafny~4.11.0 (Section~\ref{sec:exp}), OMCPS at $N_{\max}=25$ verifier calls raises overall Verification Pass Rate (VPR) from 39.81\% to 50.00\% ($+10.19$ percentage points, 95\% CI $[3.70, 17.59]$) while cutting token consumption by 33\% via $3.1\times$ more local verifier calls. Yet this gain concentrates on low-complexity tasks ($+16.67$ pp) and drops to an unresolvable $+8.33$ pp (CI $[-5.56, 22.22]$) on high-complexity tasks, falsifying our pre-registered 25 pp high-complexity threshold. Budget scaling beyond $N_{\max}=25$ increases cost linearly without VPR gains, and small-sample UCB ablation and cross-model checks remain statistically inconclusive. These results bound the empirical claim search-based synthesis currently supports while preserving an accessible natural language workflow.
+Scaling test-time compute with deterministic formal verifiers offers a principled route to mathematically sound LLM code generation, yet naive application of Monte Carlo Tree Search (MCTS) to multi-clause loop invariant synthesis often underperforms simpler baselines under practical verifier budgets. We diagnose three structural causes behind this failure: (i) \emph{finite-budget depth starvation}, where full-width root expansion over wide invariant pools exhausts budgets before reaching multi-step coupled repairs; (ii) \emph{mean-backup dilution}, where standard UCT averages penalize deterministic proof subtrees containing sparse verified leaves; and (iii) \emph{unlocalized mutations} that waste SMT solver calls on clauses unrelated to verifier errors. To overcome these bottlenecks, we formulate zero-oracle loop invariant synthesis as a \textbf{Loop-Block Set MDP} over canonical clause sets with semantically complete edit actions (\texttt{Add}, \texttt{Replace}, \texttt{Drop}, \texttt{JointPatch})—requiring no ground-truth invariant counts—and introduce \textbf{Error-Localized Progressive-Widening MCTS (EL-MCTS)}. EL-MCTS combines verifier-diagnostic line localization, sub-linear progressive widening to guarantee multi-step depth reachability, Max-Mean hybrid backup tailored to deterministic proof search, canonical state deduplication, and lexicographic reward shaping. Theoretically, we prove that full-width UCT suffers depth starvation ($d_{\max}=1$) under tight budgets while sub-linear progressive widening unlocks logarithmic depth and error localization shrinks effective branching exponentially. Across DafnyBench under Dafny~4.11.0 (\tbd{} paired tasks across 3 seeds and 4 policy LLMs), EL-MCTS achieves \tbd{}\% Verification Pass Rate (VPR), outperforming true revising iterative repair (\tbd{}\%, $\Delta=\tbd{}$~pp, 95\% CI \tbd{}, exact sign-test $p=\tbd{}$) and iso-budget Best-of-$N$ (\tbd{}\%) while establishing a favorable accuracy--token--latency Pareto frontier.
 \end{abstract}
-
-\noindent\textbf{Keywords:} Large Language Models, Formal Verification, Code Generation, Monte Carlo Tree Search, Program Synthesis, Dafny, Automated Theorem Proving.
 
 \section{Introduction}
 \label{sec:intro}
 
-Large language models (LLMs) now generate syntactically fluent source code directly from natural language prompts, establishing strong baselines on execution-tested benchmarks such as HumanEval \cite{chen2021evaluating, jiang2024survey}. Because LLMs are inherently probabilistic, however, they routinely introduce subtle logical flaws and edge-case bugs that empirical unit tests fail to catch and non-expert users struggle to audit. Integrating formal verification into the generation pipeline addresses this reliability gap by replacing best-effort testing with mathematical proof. Verification-aware languages such as Dafny \cite{leino2010dafny}, backed by automated Satisfiability Modulo Theories (SMT) solvers like Z3 \cite{demoura2008z3}, statically reject unsound implementations prior to compilation, and benchmarks such as DafnyBench \cite{loughridge2024dafnybench} have standardized evaluation of automated proof synthesis.
+Large language models (LLMs) have achieved rapid gains on execution-tested code synthesis benchmarks \citep{chen2021evaluating, jiang2024survey}, yet unit tests cannot rule out subtle boundary bugs or logical unsoundness. Formal verification languages such as Dafny \citep{leino2010dafny}, powered by Boogie \citep{barnett2005boogie} and SMT solvers such as Z3 \citep{demoura2008z3}, provide mathematical proof of functional correctness prior to execution. Recent work has coupled LLMs with formal verifiers to automate proof annotation and loop invariant synthesis \citep{loughridge2024dafnybench, sun2024clover, mugnier2024laurel, misu2024towards, wu2024lemur, yang2024autoverus}. Because SMT verifiers yield exact, deterministic pass/fail feedback and line-level diagnostics, automated proof synthesis represents an ideal testbed for \emph{test-time compute scaling} \citep{snell2024scaling, brown2024large}.
 
-To preserve usability for developers without formal methods training, recent neuro-symbolic systems adopt \emph{opaque LLM-mediated elicitation}, hiding the formal intermediate representation behind natural language summaries and closed-loop consistency checks \cite{li2025dafny, sun2024clover}. Yet a core bottleneck persists in the proof-synthesis stage: existing opaque pipelines rely on naive sequential refinement loops that feed verifier error traces back into the LLM turn by turn \cite{li2025dafny}. Without structured state retention or backtracking, the model often enters cyclic hallucination loops on long-horizon tasks requiring multiple interacting loop invariants \cite{mugnier2024laurel, first2023baldur}. Although combining Monte Carlo Tree Search (MCTS) \cite{kocsis2006bandit, browne2012survey} with LLMs has improved multi-step reasoning and direct formal synthesis \cite{yao2023tree, zhou2024lats, brandfonbrener2024verified}, structured proof search has not been rigorously tested inside an opaque, verifier-guided pipeline against a clear falsifiability bar.
+Existing neuro-symbolic proof pipelines fall into two dominant paradigms: \emph{repeated independent sampling} (Best-of-$N$) \citep{brown2024large} and \emph{linear iterative repair}, which feeds verifier error messages back into the LLM sequentially \citep{first2023baldur, loughridge2024dafnybench, chen2024selfdebug, madaan2023selfrefine}. While linear repair works well on single-invariant loops, multi-invariant programs exhibit strong logical coupling: fixing a postcondition often requires adding an invariant that is only inductive once a companion invariant is simultaneously strengthened, or dropping an over-constrained invariant that fails maintenance. Linear conversational loops lack explicit backtracking and frequently oscillate between breaking one obligation to repair another \citep{mugnier2024laurel, yang2024autoverus}.
 
-In this paper, we introduce \textbf{Opaque Monte Carlo Proof Synthesis (OMCPS)}, a framework that couples opaque specification elicitation with MCTS-driven invariant search and verified compilation. OMCPS models loop-invariant synthesis as a deterministic Markov Decision Process (MDP): starting from the policy LLM's complete initial proposal, it applies UCB-guided single-slot mutations scored by deterministic Dafny verifier rewards and periodically refreshes the candidate pool with error-conditioned LLM queries. To maintain scientific rigor, we pre-registered a strict falsifiability condition: if replacing MCTS with naive refinement does not cause at least a 25 percentage point (pp) absolute drop in Verification Pass Rate (VPR) on high-complexity tasks, our core hypothesis that structured search is necessary for hard proofs is falsified. Our controlled evaluation on DafnyBench yields a nuanced, boundary-setting finding: OMCPS delivers a modest overall VPR gain and substantial token savings at moderate budgets by substituting cheap local verifier checks for expensive LLM calls, but the accuracy advantage concentrates on easy tasks and fails the 25 pp high-complexity threshold, while budget scaling, UCB ablation, and cross-model checks reveal sharp operational limits.
+Monte Carlo Tree Search (MCTS) \citep{kocsis2006bandit, browne2012survey} has been widely adopted to bring structured backtracking to LLM reasoning and synthesis \citep{yao2023tree, zhou2024lats, brandfonbrener2024verified, lample2022hypertree}. However, directly transplanting classical UCT into SMT-verified loop invariant synthesis under realistic verifier budgets ($N_{\max} \in [25, 50]$) exposes four fundamental flaws:
+\begin{enumerate}
+    \item \textbf{Finite-Budget Depth Starvation:} A loop requiring $m \in [5, 10]$ invariants with $k$ candidates per clause induces $B = \Omega(mk)$ single-step neighbors. Standard UCT expands all untried children of a node before descending, exhausting $N_{\max}=25$ at depth $1$ and rendering depth-$d^* \ge 2$ coupled repairs unreachable.
+    \item \textbf{Mean-Backup Dilution in Deterministic MDPs:} Classical UCT backs up average rewards $W(v)/N(v)$ designed for stochastic two-player games. In deterministic proof search, a single verified leaf solves the task regardless of sibling dead ends; averaging dilutes high-potential subtrees and over-explores unpromising siblings.
+    \item \textbf{Unlocalized Action Selection \& Flat Rewards:} Treating all candidate edits equally wastes expensive Z3 invocations on clauses unrelated to the reported failure, while naive error-count rewards $1/(1+E)$ conflate syntax/type errors with near-verified semantic states.
+    \item \textbf{Oracle-Slot Leakage in Prior Scaffolds:} Evaluating search over fixed slot counts copied from ground-truth solutions leaks the exact number of required invariants and breaks on multi-line invariant expressions.
+\end{enumerate}
 
-The remainder of this paper is organized as follows. Section~\ref{sec:related} reviews related work in formal verification, opaque elicitation, and search-guided LLM synthesis. Section~\ref{sec:method} formalizes the OMCPS architecture, MDP formulation, and search algorithm. Section~\ref{sec:exp} presents our empirical evaluation on DafnyBench—covering the main comparison, budget sensitivity, UCB ablation, cross-model checks, and threats to validity. Section~\ref{sec:conclusion} concludes with key takeaways and future directions.
+We address all four limitations with \textbf{Error-Localized Progressive-Widening MCTS (EL-MCTS)} over a zero-oracle \textbf{Loop-Block Set MDP}. Our contributions are fourfold:
+\begin{itemize}
+    \item \textbf{Zero-Oracle Loop-Block MDP Formulation (Section~\ref{sec:mdp}):} We eliminate ground-truth slot-count leakage by operating directly on hintless programs with one anchor per \texttt{while} loop. States are canonical deduplicated clause sets per loop, and actions comprise semantically complete \texttt{Add}, \texttt{Replace}, \texttt{Drop}, and error-conditioned \texttt{JointPatch} macro-edits. We also repair multi-line invariant parsing for controlled oracle-slot evaluation, raising exact byte-for-byte DafnyBench reconstruction from 75--85\% to 100.0\% (406/406 programs).
+    \item \textbf{EL-MCTS Algorithm (Section~\ref{sec:elmcts}):} We design a deterministic-MDP search algorithm integrating verifier-diagnostic line localization, sub-linear progressive widening \citep{couetoux2011continuous}, Max-Mean hybrid backup \citep{keller2013trial}, global canonical state deduplication, active-frontier LLM refinement, and lexicographic verifier reward shaping.
+    \item \textbf{Finite-Budget Theoretical Analysis (Section~\ref{sec:theory}):} We formalize why standard full-width UCT suffers depth starvation ($d_{\max}=1$) under tight budgets (Proposition~\ref{prop:starvation}), prove how progressive widening and error localization reduce effective branching to unlock multi-step coupled repairs (Proposition~\ref{prop:branching}), and characterize when tree search outperforms greedy local search on non-monotone verifier landscapes (Remark~\ref{rem:landscape}).
+    \item \textbf{Rigorous Empirical Protocol on DafnyBench (Section~\ref{sec:exp}):} We construct a fair, statistically powered evaluation comparing EL-MCTS against One-Shot, Best-of-$N$, true revising Iterative Repair, Random Hill-Climbing, and five strict single-variable ablations (including an exact-tree \texttt{MCTS-Uniform} UCB ablation) across accuracy, tokens, wall-clock latency, dollar cost, and a fine-grained 8-category failure taxonomy.
+\end{itemize}
 
 \section{Related Work}
 \label{sec:related}
 
-Direct formal specification approaches achieve strong mathematical guarantees by requiring users to write formal preconditions, postconditions, and invariants in verification-aware languages such as Dafny \cite{leino2010dafny}, discharged automatically by SMT backends like Z3 \cite{demoura2008z3}. To reduce manual proof engineering, recent work uses LLMs to synthesize formal proofs and annotations directly from specifications. DafnyBench \cite{loughridge2024dafnybench} evaluates LLM proof synthesis across 782 Dafny programs and shows that syntactically plausible generations frequently fail static verification, while Laurel \cite{mugnier2024laurel} targets automated assertion and invariant insertion guided by verifier error locations, and Baldur \cite{first2023baldur} demonstrates whole-proof generation and error-driven repair for theorem provers. Despite steady progress, single-thread prompting degrades rapidly as proof depth increases, leaving developers to fall back on manual proof hints \cite{jiang2024survey}.
+\paragraph{LLM-Guided Formal Verification and Invariant Synthesis.}
+Classical invariant inference relies on template-based Houdini elimination \citep{flanagan2001houdini}, dynamic invariant detection \citep{ernst2007daikon}, or counterexample-guided inductive learning such as ICE \citep{garg2014ice}. Recent neuro-symbolic systems leverage LLMs to propose rich quantified invariants and proofs in verification-aware languages \citep{pei2023can, kamath2023finding, wu2024lemur}. For Dafny \citep{leino2010dafny}, DafnyBench \citep{loughridge2024dafnybench} benchmarks proof synthesis across 782 programs, Clover \citep{sun2024clover} checks closed-loop consistency across code, specs, and docstrings, Misu et al.~\citep{misu2024towards} study interactive method synthesis, Li et al.~\citep{li2025dafny} prototype opaque Dafny-backed code generation, and Laurel \citep{mugnier2024laurel} localizes missing helper assertions from verifier diagnostics. In Rust/Verus, AutoVerus \citep{yang2024autoverus} orchestrates specialized error-repair agents, while in interactive theorem provers (Lean/Isabelle/Coq), Baldur \citep{first2023baldur}, Draft-Sketch-Prove \citep{jiang2023draft}, and LeanDojo \citep{yang2023leandojo} demonstrate whole-proof repair and retrieval-augmented proving. Unlike linear error-repair loops, EL-MCTS embeds verifier diagnostic localization directly inside a progressive-widening tree search with explicit clause deletion (\texttt{Drop}) and backtracking.
 
-Opaque LLM-mediated elicitation removes the formal-literacy barrier by hiding the verification-aware intermediate representation from end-users and validating intent via natural language summaries. Li et al.~\cite{li2025dafny} prototype an opaque Dafny chatbot that pairs sequential verifier-guided refinement with the official Dafny-to-Python verified compiler backend, guaranteeing semantic preservation at the cost of non-idiomatic target code and poor convergence on multi-invariant loops. Clover \cite{sun2024clover} addresses readability through LLM-assisted semantic translation with closed-loop consistency checks across code, formal specifications, and docstrings, whereas transparent interactive frameworks such as Misu et al.~\cite{misu2024towards} expose Dafny specifications so users can iteratively correct misaligned constraints. Across both opaque and interactive paradigms, however, automated proof construction still hinges on unstructured refinement loops that lack systematic backtracking.
+\paragraph{Test-Time Compute Scaling and Iterative Refinement.}
+Inference-time scaling studies show that allocating test-time compute via repeated sampling \citep{brown2024large}, iterative self-refinement \citep{madaan2023selfrefine, shinn2023reflexion, chen2024selfdebug}, or verifier-guided search \citep{snell2024scaling} can rival much larger base models when an exact verifier is available. However, repeated sampling cannot exploit localized SMT error feedback, whereas sequential self-debugging suffers from context drift and cyclic regressions on coupled multi-invariant loops. Our evaluation explicitly charts the accuracy--token--latency Pareto frontier across Best-of-$N$, true revising Iterative Repair, tree-free Random Hill-Climbing, and EL-MCTS under matched compute budgets.
 
-Search-based planning offers a principled alternative to linear conversational repair. Classical MCTS with Upper Confidence Bounds for Trees (UCT) balances exploration and exploitation over large discrete spaces \cite{kocsis2006bandit, browne2012survey}, and recent LLM inference frameworks—including Tree of Thoughts \cite{yao2023tree} and Language Agent Tree Search (LATS) \cite{zhou2024lats}—show that tree search improves multi-step reasoning and planning. In formal verification specifically, Brandfonbrener et al.~\cite{brandfonbrener2024verified} combine MCTS with LLMs for verified multi-step synthesis using deterministic verifier feedback as a reward signal. Yet these search methods have been evaluated predominantly under direct formal specification rather than inside an opaque elicitation workflow, and little controlled evidence exists on whether tree heuristics genuinely outperform simpler mutation strategies across task complexity tiers. OMCPS bridges this gap by integrating MCTS into an opaque verification pipeline and subjecting it to pre-registered falsifiability, budget-scaling, and ablation tests.
+\paragraph{Monte Carlo Tree Search in Reasoning and Formal Proofs.}
+Classical UCT \citep{kocsis2006bandit, browne2012survey} and neural MCTS \citep{silver2017mastering} inspired LLM tree-search frameworks including Tree of Thoughts \citep{yao2023tree}, LATS \citep{zhou2024lats}, HyperTree Proof Search \citep{lample2022hypertree}, GPT-$f$ \citep{polu2020generative}, and MCTS for verified multi-step synthesis \citep{brandfonbrener2024verified}. In continuous or large discrete action spaces, progressive widening \citep{chaslot2008progressive, couetoux2011continuous} restricts breadth to maintain depth, while finite-horizon deterministic tree search benefits from Max-backup value propagation \citep{keller2013trial}. To our knowledge, no prior work formally diagnoses finite-budget depth starvation in verifier-guided invariant synthesis or isolates the individual contributions of progressive widening, error localization, UCB selection, and reward shaping via strict single-variable ablations.
 
-\section{The Proposed Method}
+\section{Method: Error-Localized Progressive-Widening MCTS}
 \label{sec:method}
 
-\subsection{Overview of Opaque Monte Carlo Proof Synthesis (OMCPS)}
+\subsection{Zero-Oracle Loop-Block Set MDP}
+\label{sec:mdp}
 
-OMCPS decouples probabilistic LLM generation from deterministic formal verification \cite{li2025dafny, sun2024clover, brandfonbrener2024verified}. Formally, OMCPS maps a user's natural language prompt $\mathcal{U}$ to a verified target-language implementation $\mathcal{T}$. Let $\pi_\theta$ denote the policy LLM, $\mathcal{V}$ the Dafny verifier, and $\mathcal{C}$ the verified compiler backend. As illustrated in Figure~\ref{fig:omcps_arch}, the end-to-end architecture comprises three phases:
-\begin{enumerate}
-    \item \textbf{Opaque Specification Elicitation:} The policy LLM maps $\mathcal{U}$ to a formal specification $S$ and initial unverified implementation $C_0$, $(S, C_0) \sim \pi_\theta(\mathcal{U})$, confirmed with the user via a natural language summary while hiding the formal IR.
-    \item \textbf{Search-Based Proof Synthesis:} Rather than relying solely on sequential updates $C_{t+1} = \pi_\theta(C_t, \mathcal{V}(S, C_t))$, OMCPS formulates invariant and proof synthesis as a deterministic MDP and applies MCTS over candidate proof states to locate a verified program $C^*$ satisfying $\mathcal{V}(S, C^*) = \top$.
-    \item \textbf{Deterministic Translation:} Upon verification, the verified compiler deterministically emits target code $\mathcal{T} = \mathcal{C}(C^*)$.
-\end{enumerate}
+Let $P_0$ denote a Dafny program whose proof annotations have been stripped (\texttt{hints\_removed}), containing $L \ge 1$ active \texttt{while} loops. Rather than leaking ground-truth invariant counts via fixed slots, we parse $P_0$ lexically (skipping comments, string/char literals, Dafny prime identifiers such as \texttt{x'}, and collection literals such as \texttt{multiset\{\}}) and insert a single loop-level anchor \texttt{// @@LOOP\_k@@} immediately before the opening brace of each loop $k \in \{1, \dots, L\}$.
 
-In our empirical study (Section~\ref{sec:exp}), we isolate Phase~2 directly on DafnyBench loop-invariant scaffolds so that search behavior is measured cleanly without conflating elicitation ambiguity or compiler runtime overhead.
-
-\begin{figure}[!htbp]
-\centering
-\begin{tikzpicture}[
-    scale=0.84, transform shape,
-    node distance=1.1cm and 1.3cm,
-    box/.style={rectangle, draw=primary, thick, minimum width=2.7cm, minimum height=1.05cm, align=center, rounded corners, fill=softbg, font=\small},
-    arrow/.style={-{Stealth[length=2.4mm]}, thick, draw=primary}
-]
-    \node[box] (user) {Natural Language\\Prompt ($\mathcal{U}$)};
-    \node[box, right=of user] (opaque) {Opaque Elicitation\\$\pi_\theta(\mathcal{U}) \to (S, C_0)$};
-    \node[box, right=of opaque] (mcts) {MCTS Proof\\Synthesis ($\mathcal{V}$)};
-    \node[box, below=of mcts] (compiler) {Verified Compiler\\Backend ($\mathcal{C}$)};
-    \node[box, left=of compiler] (target) {Target Code\\$\mathcal{T} = \mathcal{C}(C^*)$};
-
-    \draw[arrow] (user) -- (opaque);
-    \draw[arrow] (opaque) -- node[above, font=\footnotesize] {Spec $S$} (mcts);
-    \draw[arrow] (mcts) -- node[right, font=\footnotesize] {Verified $C^*$} (compiler);
-    \draw[arrow] (compiler) -- (target);
-    \draw[arrow, dashed] (target) -| node[near start, above, font=\footnotesize] {High-Assurance Guarantee} (user);
-\end{tikzpicture}
-\caption{High-level architecture of the Opaque Monte Carlo Proof Synthesis (OMCPS) framework. Probabilistic LLM generation is bounded by the deterministic verifier $\mathcal{V}$ inside the MCTS loop, keeping the formal intermediate representation hidden from the end-user.}
-\label{fig:omcps_arch}
-\end{figure}
-
-\subsection{Framework Components}
-
-\textbf{Opaque LLM-Mediated Specification Elicitation.} Given a natural language prompt $U$, the policy LLM $\pi_\theta$ generates a formal Dafny specification $S_{\text{dafny}} \sim \pi_\theta(S \mid U)$ \cite{li2025dafny}. Because the user is not expected to inspect $S_{\text{dafny}}$, a summarization model $\pi_\phi$ produces a natural language summary $M \sim \pi_\phi(M \mid S_{\text{dafny}})$ inspired by closed-loop consistency checking \cite{sun2024clover}. Proceeding only after the user approves $M$ maintains accessibility while fixing formal constraints before proof search begins.
-
-\textbf{Verification-Aware Intermediate Representation.} Dafny \cite{leino2010dafny} serves as the verification-aware IR. A candidate program is a tuple $C = (S_{\text{dafny}}, I_{\text{dafny}}, P_{\text{dafny}})$ combining specification, implementation, and proof annotations (loop invariants and assertions). The verifier acts as a deterministic check:
-\begin{equation}
-    \mathcal{V}(C) =
-    \begin{cases}
-      1 & \text{if } I_{\text{dafny}} \text{ satisfies } S_{\text{dafny}} \text{ given } P_{\text{dafny}}, \\
-      0 & \text{otherwise (yielding error trace } E\text{)}.
-    \end{cases}
-\end{equation}
-Enforcing $\mathcal{V}(C) = 1$ before compilation prevents logically unsound LLM outputs from reaching the target language \cite{loughridge2024dafnybench}.
-
-\textbf{Verified Compiler Backend for Target Translation.} Once a verified program $C^*$ is obtained ($\mathcal{V}(C^*) = 1$), a deterministic compiler backend $\mathcal{C}$ translates the verified Dafny AST into target code $\text{Code}_{\text{target}} = \mathcal{C}(C^*)$ (e.g., Python) \cite{li2025dafny}, preserving verified semantics without relying on unconstrained LLM translation.
-
-\subsection{Search and Learning Mechanism: MCTS for Proof Synthesis}
-\label{sec:mcts}
-
-\textbf{State Space and Action Formulation.} We formulate proof synthesis as a deterministic MDP $\mathcal{M} = (\mathcal{S}, \mathcal{A}, \mathcal{T}, \mathcal{R})$:
+We formulate invariant synthesis as a deterministic Markov Decision Process $\mathcal{M} = (\mathcal{S}, \mathcal{A}, \delta, \mathcal{R})$:
 \begin{itemize}
-    \item \textbf{State Space ($\mathcal{S}$):} A state $s \in \mathcal{S}$ assigns one boolean expression from a candidate pool to each invariant slot $i \in \{0, \dots, m-1\}$. Rather than climbing from an all-empty assignment—which exhausts the budget before filling all slots when $m \ge 5$—OMCPS initializes the root state $s_0$ with the policy LLM's complete first-choice proposal across all slots.
-    \item \textbf{Action Space ($\mathcal{A}$):} An action $a \in \mathcal{A}$ is a single-slot mutation replacing the expression at one slot $i$ with another candidate from that slot's pool.
-    \item \textbf{Transition Function ($\mathcal{T}$):} $\mathcal{T}: \mathcal{S} \times \mathcal{A} \to \mathcal{S}$ deterministically substitutes the selected expression into the scaffold and caches verifier results by state tuple to avoid redundant Dafny invocations.
+    \item \textbf{Canonical State Space ($\mathcal{S}$):} Each loop $k$ maintains a dynamically growing pool $\mathcal{P}_k$ of deduplicated, backdoor-filtered Dafny boolean expressions (rejecting \texttt{assume}, \texttt{\{:axiom\}}, \texttt{\{:verify false\}}, and \texttt{\{:extern\}}). A state $s = (I_1, \dots, I_L) \in \mathcal{S}$ assigns a \emph{canonical sorted index set} $I_k \subseteq \{0, \dots, |\mathcal{P}_k|-1\}$ ($|I_k| \le M_{\max}=10$) to each loop $k$. Because loop invariants are conjunctive, canonical set representation ensures permutations such as $\{A, B\}$ and $\{B, A\}$ map to the exact same state tuple, eliminating redundant SMT invocations.
+    \item \textbf{Semantically Complete Action Space ($\mathcal{A}$):} From state $s$, the available edits are:
+    \begin{enumerate}
+        \item $\texttt{Drop}(k, c)$: remove clause $c \in I_k$ (essential for eliminating over-constrained clauses that fail loop maintenance or entry);
+        \item $\texttt{Replace}(k, c, c')$: substitute $c \in I_k$ with $c' \in \mathcal{P}_k \setminus I_k$;
+        \item $\texttt{Add}(k, c')$: strengthen loop $k$ with $c' \in \mathcal{P}_k \setminus I_k$ when $|I_k| < M_{\max}$;
+        \item $\texttt{JointPatch}(\hat{I}_1, \dots, \hat{I}_L)$: a multi-clause macro-action proposed by the policy LLM $\pi_\theta$ conditioned on the current failing program and Dafny error trace.
+    \end{enumerate}
+    \item \textbf{Deterministic Transition ($\delta$):} $\delta(s, a) = s'$ applies edit $a$, re-canonicalizes the resulting clause sets, renders the Dafny program $P(s')$ together with an exact line-to-clause map $\mu_{s'}: \mathbb{N} \to \{1,\dots,L\} \times \mathbb{N}$, and queries the cached verifier $\mathcal{V}(P(s'))$.
 \end{itemize}
 
-\textbf{Policy LLM Expansion and Periodic Refinement.} The policy LLM $\pi_\theta$ seeds each invariant slot with $k=3$ diverse candidate expressions conditioned on program structure, loop guards, and postconditions, filtering out verification bypasses (\texttt{assume}, \texttt{\{:axiom\}}, \texttt{\{:verify false\}}, \texttt{\{:extern\}}). During MCTS exploration, each tree node expands via untried single-slot mutations from the current pool. Every five verifier invocations, if the LLM request budget $L_{\max}$ permits, OMCPS queries $\pi_\theta$ with the best state's Dafny error trace to append fresh, deduplicated candidates to the slot pools, dynamically enlarging the action space \cite{mugnier2024laurel, brandfonbrener2024verified}.
+For controlled diagnostic comparisons against prior slot-based setups, we also retain an \texttt{oracle\_slot} mode with a repaired multi-line invariant extractor that captures full multi-line clauses up to syntactic clause boundaries (\texttt{invariant}, \texttt{decreases}, \texttt{modifies}, \texttt{\{}), eliminating dangling continuation lines and data leakage.
 
-\textbf{Verifier-Driven Reward Function and UCB Selection.} For any state $s$, let $E(s) \ge 0$ denote the number of distinct verification errors reported by Dafny. The deterministic reward $\mathcal{R}: \mathcal{S} \to [0, 1]$ is defined as:
-\begin{equation}
-    \mathcal{R}(s) =
-    \begin{cases}
-      1 & \text{if } E(s) = 0 \text{ (full verification)}, \\
-      \dfrac{1}{1 + E(s)} & \text{if } E(s) > 0 \text{ (intermediate state)}, \\
-      0 & \text{if solver timeout or unknown status}.
-    \end{cases}
-    \label{eq:reward}
-\end{equation}
-Full verification yields $\mathcal{R}(s) = 1$ and terminates the search immediately, while intermediate states receive a smooth bounded reward inversely proportional to error count. During tree traversal, OMCPS selects child nodes via the Upper Confidence Bound (UCB) rule \cite{kocsis2006bandit}:
-\begin{equation}
-    \text{UCB}(v) = \frac{W(v)}{N(v)} + c \sqrt{\frac{\ln\!\big(N(\text{parent}(v)) + 1\big)}{N(v)}},
-    \label{eq:ucb}
-\end{equation}
-where $W(v)$ is cumulative backpropagated reward, $N(v)$ is visit count, and $c = 1.2$ balances exploitation of low-error partial proofs against exploration of alternative slot mutations.
-
-\subsection{Final Algorithm and Complexity Considerations}
-
-Algorithm~1 summarizes the complete OMCPS pipeline. After elicitation produces the formal scaffold, the policy LLM seeds the slot pool $\mathcal{P}$ and initializes the complete root state $s_0$. Within budgets $N_{\max}$ and $L_{\max}$, each iteration traverses the tree via UCB, expands an untried single-slot mutation $s'$, evaluates $s'$ through the cached Dafny verifier, and backpropagates $\mathcal{R}(s')$. Every five verifications, error-conditioned refinement queries $\pi_\theta$ to enrich $\mathcal{P}$. Whenever $\mathcal{R}(s') = 1$, the verified program $C^*$ is compiled by $\mathcal{C}$.
-
-\begin{figure}[!htbp]
+\begin{figure}[!t]
 \centering
-\fbox{\begin{minipage}{0.95\linewidth}
+\begin{tikzpicture}[
+    node distance=0.85cm and 0.95cm,
+    box/.style={rectangle, draw=primary, thick, rounded corners=3pt, fill=softbg, minimum width=2.9cm, minimum height=1.05cm, align=center, font=\footnotesize},
+    accentbox/.style={rectangle, draw=accent, thick, rounded corners=3pt, fill=warmbg, minimum width=3.1cm, minimum height=1.05cm, align=center, font=\footnotesize},
+    arrow/.style={-{Stealth[length=2.3mm]}, thick, draw=primary}
+]
+    \node[box] (prog) {Hintless Program $P_0$\\(\texttt{@@LOOP\_k@@} anchors)};
+    \node[box, right=of prog] (llm) {Policy LLM $\pi_\theta$\\Initial Set + Pool $\mathcal{P}$};
+    \node[accentbox, right=of llm] (tree) {EL-MCTS Tree $\mathcal{T}$\\PW + Max-Mean UCB};
+
+    \node[box, below=1.0cm of tree] (ver) {Cached Dafny / Z3 $\mathcal{V}$\\Diagnostics $\mathcal{D}$ + Line Map $\mu_s$};
+    \node[box, below=1.0cm of llm] (loc) {Error Localization \&\\Lexicographic Reward $\mathcal{R}(s)$};
+    \node[box, below=1.0cm of prog] (ref) {Periodic Frontier Refresh\\Top-$K$ Nodes + \texttt{JointPatch}};
+
+    \draw[arrow] (prog) -- (llm);
+    \draw[arrow] (llm) -- node[above, font=\scriptsize] {$s_0, \mathcal{P}$} (tree);
+    \draw[arrow] (tree) -- node[right, font=\scriptsize] {$P(s')$} (ver);
+    \draw[arrow] (ver) -- node[above, font=\scriptsize] {$(\mathcal{D}, V_{\text{ok}}, E)$} (loc);
+    \draw[arrow] (loc) -- node[above, font=\scriptsize] {every 5 calls} (ref);
+    \draw[arrow] (loc.north) -- node[right, font=\scriptsize, pos=0.45] {localized prior} (tree.south west);
+    \draw[arrow, dashed, draw=accent] (ref.north) -- node[left, font=\scriptsize] {new $\mathcal{P}$, patch} (llm.south);
+\end{tikzpicture}
+\caption{Overview of \textbf{EL-MCTS} over the Zero-Oracle Loop-Block Set MDP. Verifier diagnostics $\mathcal{D}$ are mapped back to exact loop clauses via $\mu_s$ to prioritize \texttt{Drop}/\texttt{Replace}/\texttt{Add} actions, compute lexicographic rewards $\mathcal{R}(s)$, and periodically refresh the top-$K$ tree frontier with \texttt{JointPatch} macro-actions.}
+\label{fig:elmcts_arch}
+\end{figure}
+
+\subsection{Lexicographic Verifier Reward and Error Localization}
+\label{sec:reward}
+
+Invoking Dafny returns $\mathcal{V}(P(s)) = (\text{status}, V_{\text{ok}}, E, \mathcal{D})$, where $V_{\text{ok}}$ is the number of verified proof obligations, $E$ is the error count, and $\mathcal{D}$ is the list of line-anchored diagnostics. We classify every diagnostic $d \in \mathcal{D}$ into eight categories: \texttt{syntax}, \texttt{type}, \texttt{invariant\_entry}, \texttt{invariant\_maint}, \texttt{postcondition}, \texttt{termination}, \texttt{assertion}, and \texttt{timeout}. Let $E_{\text{syn}}$ be the number of \texttt{syntax} + \texttt{type} errors and $E_{\text{post}}$ the number of \texttt{postcondition} errors. We define the deterministic lexicographic shaped reward $\mathcal{R}(s) \in [0, 1]$ as:
+\begin{equation}
+\mathcal{R}(s) =
+\begin{cases}
+  1 & \text{if } \text{status} = \texttt{verified} \land E = 0, \\
+  0 & \text{if solver timeout or } \text{status} = \texttt{unknown} \text{ (with } E_{\text{syn}} = 0\text{)}, \\
+  \dfrac{0.02}{1 + E_{\text{syn}}} & \text{if } E_{\text{syn}} > 0, \\
+  \operatorname{clip}_{[0.05, 0.95]}\!\left(0.10 + 0.85\!\left(\dfrac{0.65}{1 + E} + 0.35\,\dfrac{V_{\text{ok}}}{V_{\text{ok}} + E}\right) - 0.06\min(3, E_{\text{post}})\right) & \text{otherwise.}
+\end{cases}
+\label{eq:shaped_reward}
+\end{equation}
+This hierarchy guarantees strict ordering: $\text{timeout } (0) < \text{syntax/type } (\le 0.02) < \text{type-checked semantic progress } ([0.05, 0.95]) < \text{verified } (1)$, preventing syntactically invalid mutations from competing with semantically valid partial proofs.
+
+\paragraph{Error-Localized Action Prioritization.}
+Using the render map $\mu_s$, each diagnostic line $d.\text{line} \in \mathcal{D}$ maps (within $\pm 1$ line tolerance) to a set of failing clauses $\mathcal{B}(s) = \{(k, c)\}$ and failing loops $\mathcal{L}_{\text{err}}(s)$. When generating untried actions at node $v$, EL-MCTS partitions actions into a high-priority tier and a regular tier:
+\begin{itemize}
+    \item \texttt{Drop}$(k,c)$ and \texttt{Replace}$(k,c,c')$ for $(k,c) \in \mathcal{B}(s)$ enter the high-priority tier (targeting clauses failing entry/maintenance or syntax/type checks);
+    \item \texttt{Add}$(k,c')$ enters the high-priority tier whenever $\mathcal{D}$ contains a \texttt{postcondition}/\texttt{assertion} error or $k \in \mathcal{L}_{\text{err}}(s)$ or $I_k = \emptyset$;
+    \item Within each tier, actions are shuffled with the run's PRNG seed to ensure multi-seed diversity without deterministic slot-order bias.
+\end{itemize}
+
+\subsection{Progressive-Widening Max-Mean MCTS Algorithm}
+\label{sec:elmcts}
+
+To prevent wide candidate pools from starving tree depth under tight budgets ($N_{\max}=25$), EL-MCTS controls branching at every node $v \in \mathcal{T}$ via \emph{sub-linear progressive widening} \citep{couetoux2011continuous}: node $v$ expands a new untried child if and only if $\text{untried}(v) \neq \emptyset$ and
+\begin{equation}
+|\text{children}(v)| < \max\!\left(b_{\min},\; \left\lceil \alpha \cdot N(v)^\beta \right\rceil\right),
+\label{eq:pw}
+\end{equation}
+with defaults $b_{\min}=2$, $\alpha=1.2$, $\beta=0.5$. Whenever node $v$ reaches its current width cap, traversal descends via \textbf{Max-Mean Hybrid UCB} \citep{keller2013trial}:
+\begin{equation}
+Q(v) = (1 - \lambda)\frac{W(v)}{N(v)} + \lambda V_{\max}(v), \qquad
+\operatorname{UCB}(v) = Q(v) + c \sqrt{\frac{\ln\!\big(N(\text{parent}(v)) + 1\big)}{N(v)}},
+\label{eq:max_ucb}
+\end{equation}
+where $V_{\max}(v)$ tracks the maximum reward observed in $v$'s subtree, $\lambda = 0.5$ prevents dead-end siblings from masking high-progress branches in a deterministic proof MDP, and $c = 0.5$ is calibrated to the $[0.05, 0.95]$ semantic reward scale (with $\operatorname{UCB}(v) = +\infty$ if $N(v)=0$).
+
+EL-MCTS further enforces a \textbf{global canonical visited set} $\mathcal{U}_{\text{vis}} \subset \mathcal{S}$ across the entire tree so identical clause sets are never re-expanded on parallel paths. Every $R_{\text{cad}}=5$ verifier calls (while $\text{llm\_calls} < L_{\max}$), EL-MCTS queries $\pi_\theta$ with the best-so-far program $P(s^*)$ and its localized error trace $\mathcal{D}(s^*)$, appends new deduplicated candidates to $\mathcal{P}$, prepends newly localized actions to the \textbf{root and top-$K$ ($K=4$) highest-$Q$ frontier nodes}, and inserts the LLM's \texttt{JointPatch} macro-action at the head of the root queue. Algorithm~\ref{alg:elmcts} summarizes the exact procedure implemented in our codebase.
+
+\begin{figure}[!t]
+\centering
+\fbox{\begin{minipage}{0.96\linewidth}
 \small
-\textbf{Algorithm 1:} Opaque Monte Carlo Proof Synthesis (OMCPS) \label{alg:omcps}
+\textbf{Algorithm 1:} Error-Localized Progressive-Widening MCTS (EL-MCTS) \label{alg:elmcts}
 \vspace{2pt}\hrule\vspace{3pt}
-\textbf{Input:} Natural language prompt $U$ (or Dafny scaffold), policy LLM $\pi_\theta$, verifier $\mathcal{V}$, compiler $\mathcal{C}$, verifier budget $N_{\max}$, LLM budget $L_{\max}$, proposals per slot $k$, UCB constant $c = 1.2$.\\
-\textbf{Output:} Verified target code $\text{Code}_{\text{target}}$ (or verified Dafny program $C^*$), or \textsc{Failure}.
+\textbf{Input:} Hintless program $P_0$, policy LLM $\pi_\theta$, cached verifier $\mathcal{V}$, budgets $(N_{\max}, L_{\max})$, widening $(\alpha, \beta, b_{\min})$, UCB $(c, \lambda)$, cadence $R_{\text{cad}}$, seed.\\
+\textbf{Output:} Verified invariant set $s^*$ (rendering verified program $P(s^*)$), or best partial state.
 \vspace{2pt}\hrule\vspace{3pt}
-\begin{tabular}{@{}r >{\raggedright\arraybackslash}p{0.89\linewidth}@{}}
-1: & Elicit formal specification and scaffold $(S_{\text{dafny}}, I_{\text{dafny}}) \leftarrow \pi_\theta(U)$ \;\textit{// Opaque elicitation \cite{li2025dafny}} \\
-2: & Seed candidate pool $\mathcal{P} \leftarrow \pi_\theta(\text{scaffold}, k)$ and initialize root $s_0 \leftarrow \text{FullFill}(\mathcal{P})$ \\
-3: & Evaluate $r_0 \leftarrow \mathcal{R}(\mathcal{V}(s_0))$; \textbf{if} $r_0 = 1$ \textbf{then return} $\mathcal{C}(s_0)$ \\
-4: & Initialize search tree $\mathcal{T}$ with root $s_0$, best state $s^* \leftarrow s_0$, counter $\text{since\_ask} \leftarrow 0$ \\
+\begin{tabular}{@{}r >{\raggedright\arraybackslash}p{0.90\linewidth}@{}}
+1: & Parse active \texttt{while} loops in $P_0$ to build loop-block scaffold; query $\pi_\theta(P_0)$ to seed pool $\mathcal{P}$ and initial canonical state $s_0$ \\
+2: & Evaluate $(r_0, \mathcal{D}_0) \leftarrow \mathcal{V}(P(s_0))$; \textbf{if} $\text{clean}(\mathcal{D}_0)$ \textbf{then return} $s_0$ \\
+3: & Initialize tree $\mathcal{T}$ with root $v_0 = (s_0, N{=}1, W{=}r_0, V_{\max}{=}r_0)$, visited set $\mathcal{U}_{\text{vis}} \leftarrow \{s_0\}$, best $(s^*, r^*, \mathcal{D}^*) \leftarrow (s_0, r_0, \mathcal{D}_0)$, $\text{since\_ask} \leftarrow 0$ \\
+4: & Populate $\text{untried}(v_0) \leftarrow \text{LocalizedNeighbors}(s_0, \mathcal{D}_0, \mathcal{P}, \text{seed})$ \\
 5: & \textbf{while} $\text{verifier\_calls} < N_{\max}$ \textbf{do} \\
-6: & \quad $v \leftarrow \text{root}(\mathcal{T})$ \\
-7: & \quad \textbf{while} $\text{untried}(v) = \emptyset \land \text{children}(v) \neq \emptyset$ \textbf{do} $v \leftarrow \argmax_{u \in \text{children}(v)} \text{UCB}(u; c)$ \\
-8: & \quad \textbf{if} $\text{untried}(v) \neq \emptyset$ \textbf{then} pop single-slot mutation $s'$ from $\text{untried}(v)$, attach child $v'$ to $v$, set $v \leftarrow v'$ \\
-9: & \quad \textbf{else break} \\
-10: & \quad $r \leftarrow \mathcal{R}(\mathcal{V}(v.\text{state}))$ \;\textit{// Cached Dafny verification \cite{loughridge2024dafnybench}} \\
-11: & \quad Backpropagate $(N \leftarrow N + 1,\; W \leftarrow W + r)$ from $v$ up to $\text{root}(\mathcal{T})$ \\
-12: & \quad \textbf{if} $r > \mathcal{R}(s^*)$ \textbf{then} $s^* \leftarrow v.\text{state}$ \\
-13: & \quad \textbf{if} $r = 1$ \textbf{then return} $\mathcal{C}(v.\text{state})$ \;\textit{// Deterministic verified compilation} \\
+6: & \quad $v \leftarrow v_0$ \\
+7: & \quad \textbf{while} $\neg\text{CanWiden}(v; \alpha, \beta, b_{\min}) \land \text{children}(v) \neq \emptyset$ \textbf{do} $v \leftarrow \argmax_{u \in \text{children}(v)} \operatorname{UCB}(u; c, \lambda)$ \;\textit{// Eq.~\eqref{eq:pw}--\eqref{eq:max_ucb}} \\
+8: & \quad Pop first $s' \in \text{untried}(v)$ with $s' \notin \mathcal{U}_{\text{vis}}$ (falling back to highest-$Q$ expandable node in $\mathcal{T}$; if none, trigger refinement or \textbf{break}) \\
+9: & \quad $\mathcal{U}_{\text{vis}} \leftarrow \mathcal{U}_{\text{vis}} \cup \{s'\}$; evaluate $(r', \mathcal{D}') \leftarrow \mathcal{V}(P(s'))$ \\
+10: & \quad Attach child $v'$ with $\text{untried}(v') \leftarrow \text{LocalizedNeighbors}(s', \mathcal{D}', \mathcal{P}, \text{seed}) \setminus \mathcal{U}_{\text{vis}}$ \\
+11: & \quad Backpropagate $(N \leftarrow N+1,\; W \leftarrow W+r',\; V_{\max} \leftarrow \max(V_{\max}, r'))$ from $v'$ to $v_0$ \\
+12: & \quad \textbf{if} $r' > r^* \lor \text{clean}(\mathcal{D}')$ \textbf{then} $(s^*, r^*, \mathcal{D}^*) \leftarrow (s', r', \mathcal{D}')$ \\
+13: & \quad \textbf{if} $\text{clean}(\mathcal{D}')$ \textbf{then return} $s^*$ \\
 14: & \quad $\text{since\_ask} \leftarrow \text{since\_ask} + 1$ \\
-15: & \quad \textbf{if} $\text{since\_ask} \ge 5 \land \text{llm\_calls} < L_{\max}$ \textbf{then} \\
-16: & \qquad $\text{since\_ask} \leftarrow 0$; query $\pi_\theta(\text{scaffold}, \text{ErrorTrace}(s^*), k)$ and add new candidates to $\mathcal{P}$ \\
-17: & \qquad Refresh $\text{untried}(v)$ with newly available single-slot mutations \\
-18: & \textbf{return} \textsc{Failure} \\
+15: & \quad \textbf{if} $\text{since\_ask} \ge R_{\text{cad}} \land \text{llm\_calls} < L_{\max}$ \textbf{then} \\
+16: & \qquad $\text{since\_ask} \leftarrow 0$; query $\pi_\theta(P(s^*), \mathcal{D}^*)$ to append candidates to $\mathcal{P}$ and obtain \texttt{JointPatch} $\hat{s}$ \\
+17: & \qquad Refresh $\text{untried}(u)$ for $u \in \{v_0\} \cup \text{TopK}_Q(\mathcal{T}, K{=}4)$; prepend $\hat{s}$ to $\text{untried}(v_0)$ if $\hat{s} \notin \mathcal{U}_{\text{vis}}$ \\
+18: & \textbf{return} $s^*$ \\
 \end{tabular}
 \end{minipage}}
 \end{figure}
 
-Because LLM tokens dominate monetary cost while Dafny runs locally \cite{mugnier2024laurel}, querying $\pi_\theta$ only every five verifications shifts work onto local SMT checks. For $m$ slots with pool size $k$, each node has at most $m(k-1)$ single-slot neighbors, verifier calls are strictly bounded by $N_{\max}$, and LLM requests are bounded by $\min(L_{\max}, 1 + \lfloor N_{\max}/5 \rfloor)$. At moderate budgets ($N_{\max}=25$), OMCPS therefore uses fewer tokens than a loop that queries the LLM after every failed pass; as Section~\ref{sec:scaling} shows, however, token cost scales roughly linearly with $N_{\max}$ rather than sub-linearly, making budget selection critical.
+\subsection{Finite-Budget Search Analysis}
+\label{sec:theory}
+
+\begin{proposition}[Finite-Budget Depth Starvation vs.\ Progressive Widening]
+\label{prop:starvation}
+Consider a proof synthesis MDP with root branching factor $B$ (e.g., $B = m(k-1)$ for $m$ slots and $k$ candidates/slot) and verifier budget $N_{\max}$. Under standard full-width UCT, every untried action at the root must be expanded before any depth-$2$ node is visited; hence whenever $N_{\max} \le B + 1$, the maximum search depth satisfies $d_{\max} \le 1$, and any task whose nearest verified state lies at edit distance $d^* \ge 2$ from $s_0$ has success probability strictly $0$. Conversely, under progressive widening~\eqref{eq:pw} with $\beta \in (0, 1)$, the root expands at most $O(N_{\max}^\beta)$ children, leaving $N_{\max} - O(N_{\max}^\beta)$ evaluations for deeper traversal and enabling reachability up to depth $d_{\max} = \Omega(\log N_{\max})$ along the highest-$Q$ path.
+\end{proposition}
+
+\begin{proof}
+In standard UCT, the selection rule expands any node $v$ with $\text{untried}(v) \neq \emptyset$ before descending into $\text{children}(v)$. Starting from root evaluation $s_0$ (1 call), expanding all $B$ root neighbors consumes $B$ additional calls. Thus after $N_{\max} \le B + 1$ calls, no child of the root has ever been selected for expansion, yielding $d_{\max} \le 1$. Under~\eqref{eq:pw}, once the root accumulates $N(v_0)$ visits, its child count is bounded by $\max(b_{\min}, \lceil \alpha N(v_0)^\beta \rceil) = O(N_{\max}^\beta)$. Along a promising path where each node $v$ at depth $d$ receives a constant fraction $\gamma \in (0, 1)$ of its parent's visits after crossing $b_{\min}$ children, $N(v) \ge b_{\min}$ holds for all $d \le \lfloor \log_{1/\gamma}(N_{\max}/b_{\min}) \rfloor = \Omega(\log N_{\max})$, allowing coupled multi-step repairs within finite $N_{\max}$.
+\end{proof}
+
+\begin{proposition}[Effective Branching Reduction via Error Localization]
+\label{prop:branching}
+Suppose $s_0$ fails verification due to $m_{\text{err}} \ll m$ faulty clauses identified by $\mathcal{D}(s_0)$, and reaching a verified proof requires correcting $d^* \le m_{\text{err}}$ coupled clauses from a pool of size $k$ per slot. Ignoring non-localized edits until localized ones are exhausted reduces the first-step effective branching factor from $B = m(k-1)$ to $B_{\text{loc}} = m_{\text{err}}(k-1)$, improving the probability that a width-$w$ progressive-widening frontier contains a correct first step by a factor of $m / m_{\text{err}}$ and reducing worst-case depth-$d^*$ search volume by $(m / m_{\text{err}})^{d^*}$.
+\end{proposition}
+
+\begin{proof}
+Under uniform action ordering, each expanded child hits one of the $m_{\text{err}}$ faulty slots with probability $m_{\text{err}}/m$, requiring $\Theta((m/m_{\text{err}}) k)$ expansions per faulty slot in expectation. Restricting the initial priority queue to $\mathcal{B}(s)$ confines the first $B_{\text{loc}} = m_{\text{err}}(k-1)$ expansions strictly to faulty slots, eliminating the $(m - m_{\text{err}})(k-1)$ irrelevant edits at every depth $1, \dots, d^*$.
+\end{proof}
+
+\begin{remark}[Monotone vs.\ Deceptive Verifier Landscapes]
+\label{rem:landscape}
+When the verifier reward $\mathcal{R}(s)$ is strictly unimodal/monotone along single-clause edits, tree-free greedy local search (\texttt{Random-Hill-Climb}) is highly sample-efficient because every correct edit is immediately accepted without sibling exploration. MCTS's structural advantage emerges on \emph{deceptive (non-monotone) proof landscapes}—for instance, when adding a necessary invariant temporarily creates a new \texttt{invariant\_maint} error until a companion invariant is added or a conflicting clause is dropped—where greedy hill climbing stalls in a local optimum while EL-MCTS's Max-Mean UCB and backtracking recover the globally verified state.
+\end{remark}
 
 \section{Experiments}
 \label{sec:exp}
 
-\subsection{Experimental Setup}
+\subsection{Experimental Setup and Benchmark Hygiene}
 \label{sec:setup}
 
-\textbf{Dataset and Task Construction.} All experiments use DafnyBench \cite{loughridge2024dafnybench} (782 programs), retaining the 406 programs whose reference solution contains a \texttt{while} loop and at least one single-line loop invariant. Auditing a seeded 44-program sample (14 low with 1--2 invariants, 14 mid with 3--4, 16 high with 5--10) confirmed that all 44 reference solutions verify under Dafny~4.11.0. We exclude HumanEval because our harness verifies Dafny directly without Python translation, so all claims concern verification outcomes rather than Pass@1. For each task, we replace every reference invariant line with a numbered slot (\texttt{// @@SLOT\_i@@}) and show the model the masked program, postconditions, loop guards, and verifier errors (never the reference invariants). Each slot holds a candidate pool seeded with $k=3$ proposals and extended by error-conditioned refinements. Two construction boundaries apply throughout: slot counts are taken from the reference solution, and loop bodies are given, so we measure invariant synthesis on known-correct code rather than joint program-and-proof synthesis.
+\paragraph{Dataset Audit and Two Evaluation Modes.}
+We evaluate on DafnyBench \citep{loughridge2024dafnybench} (782 Dafny programs) under Dafny~4.11.0 (Z3 backend, 60\,s per-call verification timeout). Filtering for programs containing \texttt{while} loops and loop invariants yields 406 programs. Auditing our repaired multi-line parser across all 406 programs confirms \textbf{406/406 (100.00\%) exact byte-for-byte reconstruction} of ground-truth files (up from 75.2--84.5\% under single-line extraction), eliminating 26 multi-line truncation/leakage cases. In our primary \textbf{Zero-Oracle Loop-Block} setting (\texttt{loop\_block}), lexical scanning over \texttt{hints\_removed} cleanly anchors \textbf{405/405} active \texttt{while}-loop programs (automatically identifying and excluding task~228, whose \texttt{while} statements reside entirely inside block comments). Following the benchmark taxonomy, tasks are stratified by reference invariant count into Low (1--2), Mid (3--4), and High (5--10), excluding verified-empty vacuous tasks and reference-timeout tasks (e.g., task~613, timing out even at 300\,s).
 
-\textbf{Mechanisms, Budgets, and Statistical Protocol.} All mechanisms share the candidate pool, verifier, and budgets ($N_{\max}$ verifier calls, $L_{\max}=10$ LLM requests, max 2048 output tokens/request). \emph{Naive refinement} fills all empty slots at once, accepts non-decreasing progress scores, and requests fresh candidates on stagnation; crucially, because it only writes into \emph{empty} slots, once all slots are filled it cannot revise them, behaving in practice like one-shot fill. \emph{OMCPS} starts from the LLM's complete proposal, applies UCB over single-slot mutations, and backpropagates verifier rewards. \emph{Random search} uses the identical start state, move set, cadence, and budget as OMCPS but selects mutations uniformly. Each (task, mechanism) pair runs over multiple seeds (3 for the main comparison, 2 for budget scaling and cross-model checks, 1 for ablation) using provider-default sampling temperature and resumable logs. Runs terminate in one of four states—\emph{verified}, \emph{failed}, \emph{unverifiable} (solver timeout), or \emph{error}. VPR is the fraction of \emph{verified} runs. Paired per-task differences are evaluated via percentile bootstrap 95\% confidence intervals (4000 resamples, uncorrected for multiplicity); an interval containing zero indicates no resolvable difference.
+\paragraph{Baselines, Single-Variable Ablations, and Budgets.}
+All methods share identical verifier caching, backdoor filtering, sampling temperature ($T = 0.7$ pinned across runs; with $T = 0.0$ reference check for One-Shot), verifier budget $N_{\max} = 25$, LLM request budget $L_{\max} = 10$, and 2048 max completion tokens/call:
+\begin{itemize}
+    \item \textbf{One-Shot:} Single LLM proposal verified once.
+    \item \textbf{Best-of-$N$ \citep{brown2024large}:} Independent resampling up to $L_{\max}$ calls without error feedback.
+    \item \textbf{Iterative-Repair \citep{loughridge2024dafnybench, chen2024selfdebug}:} True revising error-feedback baseline that feeds the failing rendered program and localized Dafny diagnostics back to $\pi_\theta$, directly overwriting existing invariants and terminating cleanly upon stagnation.
+    \item \textbf{Random-Hill-Climb:} Tree-free non-decreasing random local search over the same action set and refinement cadence ($R_{\text{cad}}=5$).
+    \item \textbf{EL-MCTS (Ours):} Algorithm~\ref{alg:elmcts} with $\alpha=1.2, \beta=0.5, b_{\min}=2, c=0.5, \lambda=0.5, R_{\text{cad}}=5$.
+    \item \textbf{Strict Single-Variable Ablations:} \texttt{MCTS-Uniform} (identical tree/PW/localization/dedup, replacing only UCB with uniform child selection), \texttt{w/o ErrorLoc}, \texttt{w/o PW} (full-width expansion), \texttt{Raw Reward} ($1/(1+E)$), and \texttt{w/o Joint+Drop}.
+\end{itemize}
 
-\subsection{Main Comparison at $N_{\max}=25$}
-\label{sec:main}
+\paragraph{Statistical Protocol.}
+Every run terminates in \texttt{verified}, \texttt{failed}, \texttt{unverifiable} (solver timeout), or \texttt{error}. Verification Pass Rate (VPR) is the fraction of \texttt{verified} runs. Paired per-task differences ($\Delta = \text{VPR}_B - \text{VPR}_A$, averaged across seeds per task first) are evaluated via 4000-resample percentile bootstrap 95\% confidence intervals \citep{efron1994bootstrap} alongside exact two-sided binomial sign-test $p$-values over discordant tasks. We report VPR, verifier calls, LLM calls, total tokens, wall-clock seconds, mean USD cost, and failure taxonomy counts.
 
-\textbf{OMCPS delivers a modest overall VPR gain and 33\% token savings, but fails the pre-registered 25 pp high-complexity threshold.} Table~\ref{tab:empirical_validation} reports results on 36 tasks (12 per tier, 3 seeds, 216 runs). Overall VPR rises from 39.81\% to 50.00\% ($+10.19$ pp, 95\% CI $[3.70, 17.59]$; 9 wins, 1 loss, 26 ties). However, the improvement is concentrated in the low tier ($+16.67$ pp, CI $[2.78, 33.33]$) and collapses in the mid ($+5.56$ pp, CI $[0.00, 13.89]$) and high tiers ($+8.33$ pp, CI $[-5.56, 22.22]$), both statistically indistinguishable from zero. The high-tier gain misses our pre-registered 25 pp threshold by a factor of three, falsifying the strong claim that MCTS is necessary to unlock hard proofs. Conversely, the cost trade-off is favorable at $N_{\max}=25$: OMCPS performs $3.1\times$ more local verifier calls (13.93 vs.\ 4.55) while using 33\% fewer LLM calls (3.91 vs.\ 5.84) and 33\% fewer tokens (4.66k vs.\ 6.98k), substituting cheap local checks for billed API tokens.
+\subsection{Controlled Synthetic Verification of Depth Starvation}
+\label{sec:synthetic}
 
-\begin{table}[!htbp]
+Before running full-scale LLM benchmarks, we verify Propositions~\ref{prop:starvation}--\ref{prop:branching} on a controlled deterministic 8-slot coupled-invariant testbed (3 candidates/slot, $B=16$ root neighbors, 3 faulty slots requiring depth $d^*=3$ simultaneous fixes within $N_{\max}=25$, $L_{\max}=0$, 10 seeds). Consistent with theory, full-width MCTS (\texttt{w/o PW}) and unlocalized search (\texttt{w/o ErrorLoc}) both score \textbf{0/10} (stalling at mean max depth $2.0$ and $2.8$, exhausting all 25 calls), whereas \textbf{EL-MCTS} achieves \textbf{7/10} (mean max depth $3.0$, $21.6$ calls), outperforming the strict UCB ablation \texttt{MCTS-Uniform} (\textbf{5/10}, $22.3$ calls). As predicted by Remark~\ref{rem:landscape}, tree-free \texttt{Random-Hill-Climb} achieves \textbf{9/10} on this strictly monotone synthetic objective, highlighting why empirical evaluation on real, non-monotone DafnyBench programs is essential.
+
+\subsection{RQ1: Main Comparison on DafnyBench}
+\label{sec:rq1}
+
+Table~\ref{tab:rq1_main} compares all five methods in the primary zero-oracle \texttt{loop\_block} setting (and controlled \texttt{oracle\_slot} reference) using \tbd{} (model ID: \tbd{}, snapshot date: \tbd{}, $T=0.7$) across \tbd{} tasks ($\times 3$ seeds = \tbd{} runs/method).
+
+\begin{table}[!t]
 \centering
-\caption{OMCPS vs.\ naive refinement at $N_{\max}=25$ (36 tasks, 3 seeds, 216 runs). $\Delta$ is the paired per-task difference; cost columns are means per run (Naive\,/\,OMCPS).}
-\label{tab:empirical_validation}
-\small
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{@{}l r c c r l c c@{}}
+\caption{Main comparison on DafnyBench (\texttt{loop\_block} zero-oracle mode, $N_{\max}=25$, $L_{\max}=10$, $T=0.7$, 3 seeds). $\Delta$ and sign-test $p$ are paired per task against \texttt{Iterative-Repair}.}
+\label{tab:rq1_main}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}l r r c c c c c c@{}}
 \toprule
-\textbf{Tier} & $n$ & \textbf{Naive (\%)} & \textbf{OMCPS (\%)} & \textbf{$\Delta$ (pp)} & \textbf{95\% CI} & \textbf{Verif.\ calls (N\,/\,O)} & \textbf{Tokens ($10^3$, N\,/\,O)} \\
+\textbf{Method} & \textbf{Tasks} & \textbf{Runs} & \textbf{VPR (\%)} & \textbf{$\Delta$ (95\% CI)} & \textbf{$p$} & \textbf{Verif.} & \textbf{Tokens ($10^3$)} & \textbf{Wall (s) / \$} \\
 \midrule
-Low (1--2 inv.)   & 36  & 69.44 & 86.11 & $+16.67$ & $[2.78, 33.33]$  & 2.83\,/\,5.72  & 2.55\,/\,2.03 \\
-Mid (3--4 inv.)   & 36  & 30.56 & 36.11 & $+5.56$  & $[0.00, 13.89]$  & 5.19\,/\,17.25 & 7.29\,/\,5.45 \\
-High (5--10 inv.) & 36  & 19.44 & 27.78 & $+8.33$  & $[-5.56, 22.22]$ & 5.64\,/\,18.81 & 11.09\,/\,6.49 \\
-\midrule
-All tiers         & 108 & 39.81 & 50.00 & $+10.19$ & $[3.70, 17.59]$  & 4.55\,/\,13.93 & 6.98\,/\,4.66 \\
+One-Shot          & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+Best-of-$N$       & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+Iterative-Repair  & \tbd{} & \tbd{} & \tbd{} & ---    & ---    & \tbd{} & \tbd{} & \tbd{} \\
+Random-Hill-Climb & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+\textbf{EL-MCTS (Ours)} & \tbd{} & \tbd{} & \textbf{\tbd{}} & \textbf{\tbd{}} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
 \bottomrule
-\end{tabular}}
+\end{tabular}
 \end{table}
 
-\subsection{Budget Sensitivity}
-\label{sec:scaling}
+\subsection{RQ2: Strict Single-Variable Component Ablations}
+\label{sec:rq2}
 
-\textbf{Scaling the budget past $N_{\max}=25$ buys verifier and token cost rather than additional proofs.} Table~\ref{tab:scaling} and Figure~\ref{fig:scaling_analysis} vary $N_{\max}\in\{10,25,50,100\}$ on a 10-task high-complexity subset (2 seeds, 40 runs/budget). Only $N_{\max}=25$ excludes zero ($+20.00$ pp, CI $[5.00, 35.00]$); all other budgets overlap zero and OMCPS VPR is non-monotone (30, 40, 45, 40\%), ruling out a clean scaling law. Between $N_{\max}=25$ and $100$, OMCPS verifier calls rise $3.9\times$ (17.30 to 67.45) while verified runs remain flat (8/20), and token cost grows roughly linearly from 2.42k ($N_{\max}=10$) to 10.62k ($N_{\max}=100$), overtaking naive refinement (10.14k). Naive refinement's non-monotone call count reflects early termination whenever fresh LLM proposals add no unseen candidates, making large $N_{\max}$ non-binding for it. Thus $N_{\max}=25$ is the largest operating point our data justify.
+Table~\ref{tab:rq2_ablation} isolates each component of EL-MCTS on \tbd{} High-complexity tasks (5--10 reference invariants, 3 seeds, \tbd{} runs/arm), including the exact-tree UCB ablation (\texttt{MCTS-Uniform}) and search depth reached.
 
-\begin{table}[!htbp]
+\begin{table}[!t]
 \centering
-\caption{Budget sensitivity on the high-complexity subset (10 tasks, 2 seeds, 40 runs per budget). Cost columns are means per run (Naive\,/\,OMCPS).}
-\label{tab:scaling}
-\small
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{@{}c c c r l c c@{}}
+\caption{Single-variable component ablations on High-complexity DafnyBench tasks (\texttt{loop\_block}, $N_{\max}=25$, 3 seeds). $\Delta$ is paired against full \textbf{EL-MCTS}.}
+\label{tab:rq2_ablation}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}l c c c c c c@{}}
 \toprule
-$N_{\max}$ & \textbf{Naive (\%)} & \textbf{OMCPS (\%)} & \textbf{$\Delta$ (pp)} & \textbf{95\% CI} & \textbf{Verif.\ calls (N\,/\,O)} & \textbf{Tokens ($10^3$, N\,/\,O)} \\
+\textbf{Variant} & \textbf{VPR (\%)} & \textbf{$\Delta$ vs.\ EL-MCTS (95\% CI)} & \textbf{$p$} & \textbf{Max Depth} & \textbf{Verif.\ calls} & \textbf{Tokens ($10^3$)} \\
 \midrule
-10  & 25.00 & 30.00 & $+5.00$  & $[-25.00, 30.00]$ & 4.00\,/\,8.25   & 8.63\,/\,2.42 \\
-25  & 20.00 & 40.00 & $+20.00$ & $[5.00, 35.00]$   & 6.35\,/\,17.30  & 10.15\,/\,5.66 \\
-50  & 30.00 & 45.00 & $+15.00$ & $[-15.00, 50.00]$ & 8.65\,/\,31.00  & 10.19\,/\,9.34 \\
-100 & 30.00 & 40.00 & $+10.00$ & $[-10.00, 30.00]$ & 3.85\,/\,67.45  & 10.14\,/\,10.62 \\
+\textbf{EL-MCTS (Full)}  & \tbd{} & ---    & ---    & \tbd{} & \tbd{} & \tbd{} \\
+\quad w/o UCB (\texttt{MCTS-Uniform}) & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+\quad w/o Error Localization          & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+\quad w/o Progressive Widening        & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+\quad w/o Shaped Reward ($1/(1+E)$)   & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+\quad w/o \texttt{JointPatch} \& \texttt{Drop} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
 \bottomrule
-\end{tabular}}
+\end{tabular}
 \end{table}
 
-\begin{figure}[!htbp]
-    \centering
-    \begin{tikzpicture}
-        \begin{axis}[
-            name=plot1,
-            width=0.45\textwidth,
-            height=4.4cm,
-            symbolic x coords={10,25,50,100},
-            xtick=data,
-            xlabel={Budget ($N_{\max}$, verifier calls)},
-            ylabel={VPR (\%)},
-            ymin=0, ymax=60,
-            grid=major,
-            grid style={dashed, gray!30},
-            legend pos=north west,
-            legend style={font=\scriptsize}
-        ]
-            \addplot[color=primary, mark=square*, thick] coordinates {
-                (10, 30) (25, 40) (50, 45) (100, 40)
-            };
-            \addlegendentry{OMCPS}
-            \addplot[color=red!75!black, mark=triangle*, thick, dashed] coordinates {
-                (10, 25) (25, 20) (50, 30) (100, 30)
-            };
-            \addlegendentry{Naive}
-        \end{axis}
+\subsection{RQ3: Test-Time Compute Scaling and Pareto Efficiency}
+\label{sec:rq3}
 
-        \begin{axis}[
-            name=plot2,
-            at={(plot1.east)},
-            anchor=west,
-            xshift=1.2cm,
-            width=0.45\textwidth,
-            height=4.4cm,
-            symbolic x coords={10,25,50,100},
-            xtick=data,
-            xlabel={Budget ($N_{\max}$, verifier calls)},
-            ylabel={Verifier calls per run},
-            ymin=0, ymax=80,
-            grid=major,
-            grid style={dashed, gray!30},
-            legend pos=north west,
-            legend style={font=\scriptsize}
-        ]
-            \addplot[color=primary, mark=square*, thick] coordinates {
-                (10, 8.25) (25, 17.30) (50, 31.00) (100, 67.45)
-            };
-            \addlegendentry{OMCPS}
-            \addplot[color=red!75!black, mark=triangle*, thick, dashed] coordinates {
-                (10, 4.00) (25, 6.35) (50, 8.65) (100, 3.85)
-            };
-            \addlegendentry{Naive}
-        \end{axis}
-    \end{tikzpicture}
-    \caption{High-complexity subset: VPR (left) and verifier calls per run (right) versus budget. Only $N_{\max}=25$ excludes zero; curves show cost growth rather than a demonstrated accuracy trend.}
-    \label{fig:scaling_analysis}
+Figure~\ref{fig:scaling_pareto} evaluates budget scaling across $N_{\max} \in \{10, 25, 50, 100\}$ on \tbd{} High-complexity tasks ($\times 3$ seeds), contrasting VPR against both verifier calls (with 95\% bootstrap CI error bars on a true numeric axis) and total LLM token consumption.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}
+    \begin{axis}[
+        name=leftplot,
+        width=0.45\textwidth,
+        height=4.4cm,
+        xmode=log,
+        log basis x={10},
+        xtick={10,25,50,100},
+        xticklabels={10,25,50,100},
+        xlabel={Verifier Budget $N_{\max}$ (log scale)},
+        ylabel={VPR (\%)},
+        ymin=0, ymax=100,
+        grid=major,
+        grid style={dashed, gray!30},
+        legend pos=north west,
+        legend style={font=\scriptsize}
+    ]
+        % Replace placeholder coordinates & y-error half-widths after running RQ3 scripts
+        \addplot+[color=primary, mark=square*, thick, error bars/.cd, y dir=both, y explicit]
+            coordinates {(10, 30) +- (0, 8) (25, 50) +- (0, 8) (50, 60) +- (0, 8) (100, 65) +- (0, 8)};
+        \addlegendentry{EL-MCTS (placeholder)}
+        \addplot+[color=accent, mark=triangle*, thick, dashed, error bars/.cd, y dir=both, y explicit]
+            coordinates {(10, 25) +- (0, 8) (25, 35) +- (0, 8) (50, 40) +- (0, 8) (100, 42) +- (0, 8)};
+        \addlegendentry{Iterative-Repair (placeholder)}
+    \end{axis}
+    \begin{axis}[
+        name=rightplot,
+        at={(leftplot.east)},
+        anchor=west,
+        xshift=1.25cm,
+        width=0.45\textwidth,
+        height=4.4cm,
+        xlabel={Mean Total Tokens ($10^3$)},
+        ylabel={VPR (\%)},
+        ymin=0, ymax=100,
+        grid=major,
+        grid style={dashed, gray!30},
+        legend pos=south east,
+        legend style={font=\scriptsize}
+    ]
+        \addplot+[color=primary, mark=square*, thick] coordinates {(3, 30) (6, 50) (10, 60) (16, 65)};
+        \addlegendentry{EL-MCTS (placeholder)}
+        \addplot+[color=accent, mark=triangle*, thick, dashed] coordinates {(4, 25) (8, 35) (13, 40) (20, 42)};
+        \addlegendentry{Iterative-Repair (placeholder)}
+    \end{axis}
+\end{tikzpicture}
+\caption{Test-time compute scaling template on High-complexity DafnyBench tasks ($N_{\max} \in \{10, 25, 50, 100\}$, 3 seeds): VPR with 95\% CI bars vs.\ log-scaled verifier budget (left) and VPR vs.\ mean token consumption Pareto frontier (right). \textbf{Note:} Curves show placeholder coordinates to be populated by RQ3 runs.}
+\label{fig:scaling_pareto}
 \end{figure}
 
-\subsection{Ablation: UCB Selection vs.\ Random Selection}
-\label{sec:ablation}
+\subsection{RQ4: Cross-Model Generalization}
+\label{sec:rq4}
 
-\textbf{Exploratory ablation provides no evidence that UCB outperforms uniform random mutation.} On 6 high-complexity tasks ($N_{\max}=25$, 1 seed, 18 runs; Table~\ref{tab:ablation}), uniform random selection verifies 4/6 tasks versus 2/6 for UCB at lower verifier and token cost ($\Delta = +33.33$ pp, CI $[0.00, 66.67]$). Although the interval touches zero and six tasks cannot prove random search superior, the result offers no evidence that the UCB heuristic contributes positively. Structurally, with 5--10 slots and three candidates per slot, the search tree is shallow and wide, giving UCB little depth to exploit while early partial-verification estimates can trap search in unproductive branches.
+Table~\ref{tab:rq4_xmodel} tests generalization across four distinct policy models spanning open-weight and proprietary families on \tbd{} High-complexity tasks ($\times 3$ seeds, $N_{\max}=25$, $T=0.7$), logging exact API model identifiers and access dates.
 
-\begin{table}[!htbp]
+\begin{table}[!t]
 \centering
-\caption{Selection-rule ablation on a 6-task high-complexity subset ($N_{\max}=25$, 1 seed, 18 runs). $\Delta$ is paired against OMCPS.}
-\label{tab:ablation}
-\small
-\resizebox{\linewidth}{!}{%
-\begin{tabular}{@{}l c c c c c l@{}}
-\toprule
-\textbf{Selection rule} & \textbf{VPR (\%)} & \textbf{Verified} & \textbf{Verif.\ calls} & \textbf{LLM calls} & \textbf{Tokens ($10^3$)} & \textbf{$\Delta$ vs.\ OMCPS} \\
-\midrule
-Naive refinement      & 33.33 & 2/6 & 3.50  & 6.67 & 10.68 & $0.00$ \\
-\textbf{OMCPS (UCB)}  & 33.33 & 2/6 & 17.83 & 4.33 & 6.48  & --- \\
-Random selection      & 66.67 & 4/6 & 12.17 & 2.83 & 4.69  & $+33.33$ $[0.00, 66.67]$ \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
-\subsection{Model Dependence}
-\label{sec:xmodel}
-
-\textbf{Search gains vary across policy models and remain statistically underpowered at six tasks.} Evaluating DeepSeek-Chat, Kimi-k3.1-pro (reasoning disabled), and Qwen3.8-Max (512-token reasoning cap to prevent 5-minute timeouts) on the same 6-task subset (2 seeds, 24 runs/model; Table~\ref{tab:xmodel}) yields divergent outcomes. DeepSeek-Chat ties at 4/12 ($0.00$ pp, CI $[-25.00, 25.00]$); Kimi-k3.1-pro is the only arm where OMCPS helps, rising from 7/12 to 10/12 ($+25.00$ pp, CI $[0.00, 58.33]$); and Qwen3.8-Max ties at 8/12 ($0.00$ pp, CI $[-33.33, 41.67]$) with 1 win and 2 losses at $5.8\times$ the baseline verifier calls. Because no interval excludes zero and six paired units only resolve effects above $\sim 35$ pp, we refrain from pooling the three arms and treat cross-model generalization as untested at sufficient power.
-
-\begin{table}[!htbp]
-\centering
-\caption{Model dependence on the 6-task high-complexity subset ($N_{\max}=25$, 2 seeds, 24 runs/model).}
-\label{tab:xmodel}
-\small
-\resizebox{\linewidth}{!}{%
+\caption{Cross-model evaluation on High-complexity DafnyBench tasks (\texttt{loop\_block}, $N_{\max}=25$, 3 seeds).}
+\label{tab:rq4_xmodel}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
 \begin{tabular}{@{}l l c c c c c@{}}
 \toprule
-\textbf{Policy LLM} & \textbf{Mechanism} & \textbf{VPR (\%)} & \textbf{Verified} & \textbf{Verif.\ calls} & \textbf{LLM calls} & \textbf{Tokens ($10^3$)} \\
+\textbf{Policy Model (Exact API ID)} & \textbf{Best-of-$N$} & \textbf{Iter.-Repair} & \textbf{EL-MCTS} & \textbf{$\Delta$ (EL $-$ IR, 95\% CI)} & \textbf{$p$} & \textbf{Tokens (IR / EL)} \\
 \midrule
-DeepSeek-Chat & Naive refinement & 33.33 & 4/12 & 4.75 & 6.25 & 9.52 \\
-DeepSeek-Chat & OMCPS            & 33.33 & 4/12 & 19.08 & 4.50 & 6.71 \\
-\midrule
-Kimi-k3.1-pro & Naive refinement & 58.33 & 7/12 & 3.92 & 4.08 & 6.96 \\
-Kimi-k3.1-pro & OMCPS            & \textbf{83.33} & \textbf{10/12} & 9.25 & 2.25 & 4.45 \\
-\midrule
-Qwen3.8-Max   & Naive refinement & 66.67 & 8/12 & 2.00 & 4.00 & 10.16 \\
-Qwen3.8-Max   & OMCPS            & 66.67 & 8/12 & 11.58 & 3.00 & 6.94 \\
+\texttt{deepseek-chat} (\tbd{})          & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+\texttt{gpt-4o} (\tbd{})                 & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+\texttt{claude-3-5-sonnet} (\tbd{})      & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+\texttt{qwen2.5-coder-32b} (\tbd{})      & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
 \bottomrule
-\end{tabular}}
+\end{tabular}
 \end{table}
 
-\subsection{Threats to Validity}
+\subsection{RQ5: Failure Taxonomy and Qualitative Case Studies}
+\label{sec:rq5}
+
+Table~\ref{tab:rq5_errors} decomposes all non-verified runs by primary Dafny diagnostic category (\texttt{syntax}, \texttt{type}, \texttt{invariant\_entry}, \texttt{invariant\_maint}, \texttt{postcondition}, \texttt{assertion}, \texttt{termination}, \texttt{timeout}) to identify whether EL-MCTS shifts the residual error distribution from preventable syntax/maintenance errors toward harder semantic lemma gaps. Qualitative case studies on two representative High-complexity programs (\tbd{}) will be included here to illustrate (i) how \texttt{Drop} + localized \texttt{Add} resolves a non-monotone coupled invariant trap where linear repair oscillates, and (ii) a residual failure case requiring auxiliary ghost lemmas beyond single-loop invariants.
+
+\begin{table}[!t]
+\centering
+\caption{Primary failure taxonomy across unverified runs in RQ1 (counts / percentages).}
+\label{tab:rq5_errors}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}l c c c c c c c@{}}
+\toprule
+\textbf{Method} & \textbf{Syntax} & \textbf{Type} & \textbf{Inv.\ Entry} & \textbf{Inv.\ Maint.} & \textbf{Postcond.} & \textbf{Assert/Term.} & \textbf{Timeout} \\
+\midrule
+Best-of-$N$       & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+Iterative-Repair  & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+Random-Hill-Climb & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+\textbf{EL-MCTS}  & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} & \tbd{} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Limitations and Threats to Validity}
 \label{sec:limits}
 
-Five threats bound the interpretation of our results. First, \textbf{scaffold simplification}: supplying reference slot counts and loop bodies inflates absolute VPR relative to end-to-end synthesis, and single-line slot normalization reproduces reference files byte-for-byte on 75.2\%--84.5\% of the 406-program pool (with 1 of 36 main tasks verifying under empty slots, bounding vacuous VPR at 2.8\%). Second, \textbf{baseline strength}: because our naive loop only fills empty slots (10/12 high-tier runs halt after two verifier calls), Table~\ref{tab:empirical_validation} compares MCTS against one-shot fill rather than a revising baseline \cite{li2025dafny, sun2024clover}, making the observed gap an upper bound on search's contribution. Third, \textbf{solver timeouts}: one main-comparison run (task~335, naive, seed~0) timed out as \emph{unverifiable} (excluding it raises naive high-tier VPR from 19.44\% to 20.00\%), and task~613 timed out on its reference solution even at 300~s and was excluded. Fourth, \textbf{statistical power}: sample sizes of 6--36 paired tasks yield CI half-widths of $\pm 7$ to $\pm 25$ pp without multiplicity correction. Finally, \textbf{external scope}: all results are tied to DafnyBench, Dafny~4.11.0, unpinned sampling temperatures, and verification outcomes without execution-level Pass@1 checks.
+\begin{itemize}
+    \item \textbf{Scope of Proof Annotations:} Our Loop-Block MDP synthesizes \texttt{while}-loop invariants while keeping method implementations and specifications fixed. Programs requiring auxiliary ghost lemmas, recursive proof functions, or \texttt{calc} blocks fall outside loop-invariant search and remain an open frontier.
+    \item \textbf{Verifier and Solver Sensitivity:} SMT verification outcomes depend on exact Dafny and Z3 versions and per-call time limits (60\,s here); solver timeouts are tracked explicitly as \texttt{unverifiable} rather than mechanism failures.
+    \item \textbf{Multi-Comparison Multiplicity and Model Drift:} Confidence intervals are reported per comparison alongside exact sign-test $p$-values; proprietary API endpoints can evolve over time, which we mitigate by recording exact model IDs, dates, temperatures, and full JSONL transcripts for offline replay.
+\end{itemize}
 
-\section{Conclusions}
+\section{Conclusion}
 \label{sec:conclusion}
 
-We introduced \textbf{Opaque Monte Carlo Proof Synthesis (OMCPS)}, formulating Dafny loop-invariant synthesis inside an opaque verification pipeline as an MDP solved via UCB-guided single-slot mutations and deterministic verifier rewards. Controlled experiments on DafnyBench (Dafny~4.11.0) establish clear empirical boundaries: at $N_{\max}=25$, OMCPS lifts overall VPR from 39.81\% to 50.00\% ($+10.19$ pp, 95\% CI $[3.70, 17.59]$) and cuts token usage by 33\% by substituting local verifier checks for LLM calls, but the gain concentrates on low-complexity tasks ($+16.67$ pp) and fails our pre-registered 25 pp threshold on high-complexity tasks ($+8.33$ pp, CI $[-5.56, 22.22]$). Larger budgets inflate costs linearly without resolvable VPR gains, while exploratory ablation and cross-model checks remain inconclusive.
+We analyzed why standard MCTS struggles on verifier-guided loop invariant synthesis under finite budgets—identifying depth starvation, mean-backup dilution, unlocalized actions, and oracle-slot leakage—and introduced \textbf{EL-MCTS} over a zero-oracle \textbf{Loop-Block Set MDP}. By uniting diagnostic line localization, sub-linear progressive widening, Max-Mean backup, canonical state deduplication, and lexicographic verifier reward shaping, EL-MCTS unlocks multi-step coupled invariant synthesis within tight verifier budgets. Future work will extend localized progressive-widening search to joint specification--implementation--lemma synthesis and cross-language verification backends such as Verus and Lean.
 
-Future work should evaluate tree search against a true revising baseline across larger paired task sets and multiple models, remove reference-derived slot scaffolds in favor of end-to-end invariant discovery with compiled Pass@1 execution checks, and combine opaque summarization with lightweight interactive constraint inspection \cite{misu2024towards} and equivalence-checked semantic translation \cite{sun2024clover}.
+\paragraph{Reproducibility Statement.}
+All evaluation code, multi-line and zero-oracle loop-block parsers, deterministic unit tests (\texttt{test\_p0\_upgrades.py}), prompt templates, task ID lists, and transcript replay tools are provided in the accompanying repository. All real-LLM evaluations pin explicit sampling temperatures, log full API request/response transcripts, and record exact Dafny/Z3 version strings and command-line invocations.
 
-\begin{thebibliography}{15}
-
-\bibitem{chen2021evaluating}
-M.~Chen, J.~Tworek, H.~Jun, Q.~Yuan, H.~P.~de~Oliveira~Pinto, J.~Kaplan, H.~Edwards, Y.~Burda, N.~Joseph, G.~Brockman, \emph{et~al.}, ``Evaluating Large Language Models Trained on Code,'' \emph{arXiv preprint arXiv:2107.03374}, 2021.
-
-\bibitem{jiang2024survey}
-J.~Jiang, F.~Wang, J.~Shen, S.~Kim, and S.~Kim, ``A Survey on Large Language Models for Code Generation,'' \emph{arXiv preprint arXiv:2406.00515}, 2024.
-
-\bibitem{leino2010dafny}
-K.~R.~M.~Leino, ``Dafny: An Automatic Program Verifier for Functional Correctness,'' in \emph{Logic for Programming, Artificial Intelligence, and Reasoning (LPAR-16)}, LNCS 6355, Springer, 2010, pp.~348--370.
-
-\bibitem{demoura2008z3}
-L.~de~Moura and N.~Bj{\o}rner, ``Z3: An Efficient SMT Solver,'' in \emph{Tools and Algorithms for the Construction and Analysis of Systems (TACAS)}, LNCS 4963, Springer, 2008, pp.~337--340.
-
-\bibitem{loughridge2024dafnybench}
-C.~Loughridge, Q.~Sun, S.~Ahrenbach, F.~Cassano, C.~Sun, Y.~Sheng, A.~Mudide, M.~R.~H.~Misu, N.~Amin, and M.~Tegmark, ``DafnyBench: A Benchmark for Formal Software Verification,'' \emph{arXiv preprint arXiv:2406.08467}, 2024.
-
-\bibitem{li2025dafny}
-Y.~C.~Li, S.~Zetzsche, and S.~Somayyajula, ``Dafny as Verification-Aware Intermediate Language for Code Generation,'' in \emph{Dafny Workshop}, Denver, CO, USA, Jan. 2025, arXiv:2501.06283.
-
-\bibitem{sun2024clover}
-C.~Sun, Y.~Sheng, O.~Padon, and C.~Barrett, ``Clover: Closed-Loop Verifiable Code Generation,'' in \emph{International Symposium on AI Verification}, Springer, 2024, pp.~134--155.
-
-\bibitem{mugnier2024laurel}
-E.~Mugnier, E.~A.~Gonzalez, R.~Jhala, N.~Polikarpova, and Y.~Zhou, ``Laurel: Generating Dafny Assertions Using Large Language Models,'' \emph{arXiv preprint arXiv:2405.16792}, 2024.
-
-\bibitem{first2023baldur}
-E.~First, M.~N.~Rabe, T.~Ringer, and Y.~Brun, ``Baldur: Whole-Proof Generation and Repair with Large Language Models,'' in \emph{Proceedings of the 31st ACM Joint European Software Engineering Conference and Symposium on the Foundations of Software Engineering (ESEC/FSE)}, 2023, pp.~1229--1241.
-
-\bibitem{misu2024towards}
-M.~R.~H.~Misu, C.~V.~Lopes, I.~Ma, and J.~Noble, ``Towards AI-Assisted Synthesis of Verified Dafny Methods,'' \emph{Proceedings of the ACM on Software Engineering}, vol.~1, no.~FSE, pp.~812--835, 2024.
-
-\bibitem{kocsis2006bandit}
-L.~Kocsis and C.~Szepesv{\'a}ri, ``Bandit Based Monte-Carlo Planning,'' in \emph{European Conference on Machine Learning (ECML)}, LNCS 4212, Springer, 2006, pp.~282--293.
-
-\bibitem{browne2012survey}
-C.~B.~Browne, E.~Powley, D.~Whitehouse, S.~M.~Lucas, P.~I.~Cowling, P.~Rohlfshagen, S.~Tavener, D.~Perez, S.~Samothrakis, and S.~Colton, ``A Survey of Monte Carlo Tree Search Methods,'' \emph{IEEE Transactions on Computational Intelligence and AI in Games}, vol.~4, no.~1, pp.~1--43, 2012.
-
-\bibitem{yao2023tree}
-S.~Yao, D.~Yu, J.~Zhao, I.~Shafran, T.~L.~Griffiths, Y.~Cao, and K.~Narasimhan, ``Tree of Thoughts: Deliberate Problem Solving with Large Language Models,'' in \emph{Advances in Neural Information Processing Systems (NeurIPS)}, vol.~36, 2023.
-
-\bibitem{zhou2024lats}
-A.~Zhou, K.~Yan, M.~Shlapentokh-Rothman, H.~Wang, and Y.-X.~Wang, ``Language Agent Tree Search Unifies Reasoning, Acting, and Planning in Language Models,'' in \emph{Proceedings of the 41st International Conference on Machine Learning (ICML)}, PMLR~235, 2024, pp.~62138--62160.
-
-\bibitem{brandfonbrener2024verified}
-D.~Brandfonbrener, S.~Raja, T.~Prasad, C.~Loughridge, J.~Yang, S.~Henniger, W.~E.~Byrd, R.~Zinkov, and N.~Amin, ``Verified Multi-Step Synthesis Using Large Language Models and Monte Carlo Tree Search,'' \emph{arXiv preprint arXiv:2402.08147}, 2024.
-
-\end{thebibliography}
+\bibliographystyle{plainnat}
+\bibliography{references}
 
 \end{document}

@@ -110,6 +110,42 @@ _ERR_LINE = re.compile(
 _MODEL_HINT = re.compile(r"^\s*(Related location|Assertion|Execution trace|\s+at )", re.I)
 
 
+def classify_diagnostic(message: str, kind: str = "Error") -> str:
+    """Classify a Dafny diagnostic message into a canonical failure taxonomy bucket."""
+    msg = (message or "").lower()
+    if "timed out" in msg or "timeout" in msg:
+        return "timeout"
+    if any(k in msg for k in (
+        "invalid ", "expected", "unexpected", "syntax error", "parse error",
+        "rbrace expected", "closeparen expected", "semicolon expected",
+        "unrecognized token", "cannot be parsed",
+    )):
+        return "syntax"
+    if any(k in msg for k in (
+        "unresolved identifier", "type mismatch", "cannot be applied",
+        "does not have a member", "wrong number of", "duplicate",
+        "not allowed in this context", "expected to have type",
+        "arguments", "type error", "not declared",
+    )):
+        return "type"
+    if "loop invariant" in msg and any(k in msg for k in ("entry", "established", "initially")):
+        return "invariant_entry"
+    if "loop invariant" in msg and any(k in msg for k in ("maintained", "preserved", "violation")):
+        return "invariant_maint"
+    if "loop invariant" in msg:
+        return "invariant_maint"
+    if "postcondition" in msg or "ensures" in msg:
+        return "postcondition"
+    if "termination" in msg or "decreases" in msg:
+        return "termination"
+    if any(k in msg for k in (
+        "assertion", "index out of range", "division by zero",
+        "precondition", "null", "out of bounds", "subrange",
+    )):
+        return "assertion"
+    return "other"
+
+
 @dataclass
 class DafnyDiagnostic:
     file: str
@@ -118,9 +154,13 @@ class DafnyDiagnostic:
     kind: str
     message: str
 
+    @property
+    def category(self) -> str:
+        return classify_diagnostic(self.message, self.kind)
+
     def as_dict(self) -> Dict[str, Any]:
         return {"file": self.file, "line": self.line, "col": self.col,
-                "kind": self.kind, "message": self.message}
+                "kind": self.kind, "category": self.category, "message": self.message}
 
 
 @dataclass
@@ -145,30 +185,72 @@ class DafnyResult:
     def clean(self) -> bool:
         return self.status == "verified" and self.error_count == 0
 
+    def error_taxonomy(self) -> Dict[str, int]:
+        """Count diagnostics per failure category."""
+        counts: Dict[str, int] = {}
+        for d in self.errors:
+            cat = d.category
+            counts[cat] = counts.get(cat, 0) + 1
+        if self.timed_out and "timeout" not in counts:
+            counts["timeout"] = 1
+        return counts
+
+    def primary_failure_category(self) -> str:
+        """Single coarse failure label for error analysis tables."""
+        if self.clean:
+            return "verified"
+        if self.timed_out or self.status == "unknown":
+            tax = self.error_taxonomy()
+            if tax.get("timeout"):
+                return "timeout"
+            if tax.get("syntax"):
+                return "syntax"
+            if tax.get("type"):
+                return "type"
+            return "timeout" if self.timed_out else "unknown"
+        tax = self.error_taxonomy()
+        for prio in (
+            "syntax", "type", "timeout", "invariant_entry",
+            "invariant_maint", "postcondition", "termination", "assertion", "other",
+        ):
+            if tax.get(prio, 0) > 0:
+                return prio
+        return "other"
+
     def error_score(self) -> float:
-        """**验证器原始信号**(不是搜索奖励!)。
-
-        形状:1 - 错误数/(错误数+1),只用 Dafny 真实报出的错误数。
-          0 error -> 1.0      1 error -> 0.5      2 errors -> 0.333 ...
-
-        注意:不把"不变式条数"当作证成的一部分。这一点是被实测纠正的 ——
-        5 条正确不变式里含 1 条偶真式的候选会**验不过**,如果按"条数越多越好"
-        给分,搜索会被引向错误方向。**只有减少错误才是进步。**
-
-        历史教训(两版都被实测推翻,留着当反例):
-          v1 一律 0.6×verified/(verified+errors) -> 大量候选同分,贪婪基线一步迈不动;
-          v2 (total-errors)/total               -> 仍有大量同分;
-          真正起作用的是"错误数越少越好"这个单调信号。
-
-        用途区分,别搞混:
-          - 本函数 = 只看错误数的原始信号,写进 JSON 供审计;
-          - `synthesis.state_reward()` = 搜索实际使用的奖励(在它之上再叠加可证原子比例)。
-        """
+        """**验证器原始信号**(1 / (1 + error_count))。"""
         if self.status == "unknown":
             return 0.0
         if self.clean:
             return 1.0
-        return 1.0 / (1.0 + self.error_count)
+        return 1.0 / (1.0 + max(0, self.error_count))
+
+    def shaped_reward(self) -> float:
+        """Lexicographic shaped reward separating syntax/type errors from semantic progress.
+
+        Properties:
+          - Verified (`clean`): 1.0
+          - Timeout / unknown (without parse/type errors): 0.0
+          - Syntax / type error: in (0.0, 0.02], strictly below any type-checked state
+          - Type-checked semantic failure: in [0.05, 0.95], monotonically increasing with
+            verified obligation fraction and decreasing error count, with extra penalty for
+            unresolved postconditions.
+        """
+        if self.clean:
+            return 1.0
+        tax = self.error_taxonomy()
+        syn_type = tax.get("syntax", 0) + tax.get("type", 0)
+        if syn_type > 0:
+            return round(0.02 / (1.0 + syn_type), 6)
+        if self.timed_out or self.status == "unknown" or tax.get("timeout", 0) > 0:
+            return 0.0
+        ec = max(1, self.error_count, len(self.errors))
+        base = 1.0 / (1.0 + ec)
+        total_obs = self.verified_count + ec
+        ver_frac = (self.verified_count / total_obs) if total_obs > 0 else 0.0
+        post_pen = 0.06 * min(3, tax.get("postcondition", 0))
+        score = 0.10 + 0.85 * (0.65 * base + 0.35 * ver_frac) - post_pen
+        return round(max(0.05, min(0.95, score)), 6)
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -178,6 +260,8 @@ class DafnyResult:
             "error_count": self.error_count,
             "errors": [d.as_dict() for d in self.errors],
             "warnings": [d.as_dict() for d in self.warnings[:10]],
+            "error_taxonomy": self.error_taxonomy(),
+            "primary_failure_category": self.primary_failure_category(),
             "elapsed_s": round(self.elapsed_s, 3),
             "timed_out": self.timed_out,
             "returncode": self.returncode,
@@ -185,6 +269,7 @@ class DafnyResult:
             "source_sha256": self.source_sha256,
             "artifact_dir": self.artifact_dir,
             "verifier_error_score": round(self.error_score(), 4),
+            "shaped_reward": round(self.shaped_reward(), 4),
             "first_error": self.errors[0].message if self.errors else None,
         }
 

@@ -1,4 +1,6 @@
-# 实验笔记:DafnyBench 上的实测数据
+# 实验笔记:DafnyBench 早期 Harness 验收记录（历史归档）
+
+> **归档说明**：本文档记录的是 v1/v2 早期无真实模型调用时的本机 Dafny 4.11.0 骨架与数据集验收笔记。最新 NeurIPS/ICLR v2 架构（EL-MCTS、无神谕 `loop_block` 模式、强基线矩阵与离线测试）请参见仓库根目录 `README.md` 与 `code/scripts/test_p0_upgrades.py`。
 
 全部数据来自本机实测(Dafny 4.11.0, macOS arm64)。**不含任何真实模型调用** ——
 所有数字都是"注入参考答案"的结果,用于验证 harness 与数据集,不是模型能力证据。

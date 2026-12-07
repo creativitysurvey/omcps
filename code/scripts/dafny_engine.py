@@ -129,9 +129,9 @@ def classify_diagnostic(message: str, kind: str = "Error") -> str:
         "arguments", "type error", "not declared",
     )):
         return "type"
-    if "loop invariant" in msg and any(k in msg for k in ("entry", "established", "initially")):
+    if "invariant" in msg and any(k in msg for k in ("entry", "established", "initially")):
         return "invariant_entry"
-    if "loop invariant" in msg and any(k in msg for k in ("maintained", "preserved", "violation")):
+    if "invariant" in msg and any(k in msg for k in ("maintained", "preserved", "violation")):
         return "invariant_maint"
     if "loop invariant" in msg:
         return "invariant_maint"

@@ -72,11 +72,26 @@ python3 "$SCRIPT_DIR/llm_client.py" \
   --temperature "$TEMPERATURE" \
   --prompt "Reply with exactly: OK"
 
+mkdir -p "$RESULTS_ROOT"
+
+AUDIT_JSON="${AUDIT_JSON:-$RESULTS_ROOT/verifiability_audit_4.11.json}"
+AUDIT_WORKERS="${AUDIT_WORKERS:-32}"
+if [[ ! -f "$AUDIT_JSON" ]]; then
+  echo "[Check] Running one-time Dafny 4.11 ground-truth verifiability audit (1-10 invariants, workers=$AUDIT_WORKERS)..."
+  python3 "$SCRIPT_DIR/audit_verifiability.py" \
+    --min-inv 1 --max-inv 10 --limit 0 \
+    --timeout "$TIMEOUT" --workers "$AUDIT_WORKERS" \
+    --dafny "$DAFNY_BIN" --out "$AUDIT_JSON"
+else
+  echo "[Check] Using cached Dafny 4.11 verifiability audit: $AUDIT_JSON"
+fi
+
 COMMON_ARGS=(
   --backend openai-compatible
   --base-url "$VLLM_URL"
   --model "$MODEL"
   --dafny "$DAFNY_BIN"
+  --audit-json "$AUDIT_JSON"
   --seeds "$SEEDS"
   --lmax "$LMAX"
   --temperature "$TEMPERATURE"
@@ -87,17 +102,15 @@ if [[ "$NO_ARTIFACTS" == "1" ]]; then
   COMMON_ARGS+=(--no-artifacts)
 fi
 
-mkdir -p "$RESULTS_ROOT"
-
 for rq in $RQ_LIST; do
   case "$rq" in
     pilot)
       echo ""
-      echo ">>> [PILOT] High 5 tasks x 1 seed (iterative_repair vs el_mcts)"
+      echo ">>> [PILOT] Stratified 10 tasks (all) x 1 seed (iterative_repair vs el_mcts)"
       python3 "$SCRIPT_DIR/evaluate.py" \
         "${COMMON_ARGS[@]}" \
         --seeds 1 \
-        --mode loop_block --stratum high --limit 5 --nmax 25 \
+        --mode loop_block --stratum all --limit 10 --nmax 25 \
         --mechanisms iterative_repair,el_mcts \
         --compare iterative_repair:el_mcts \
         --out-dir "$RESULTS_ROOT/pilot_${MODEL_TAG}"

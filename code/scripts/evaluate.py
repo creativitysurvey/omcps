@@ -320,6 +320,8 @@ def main() -> int:
     ap.add_argument("--base-url", default="")
     ap.add_argument("--api-key-env", default="OMCPS_API_KEY")
     ap.add_argument("--data", default=None)
+    ap.add_argument("--audit-json", default=None,
+                    help="Path to audit_verifiability.py JSON; restricts pool to ground-truth verified tasks")
     ap.add_argument("--out-dir", default=None)
     ap.add_argument("--price-in", type=float, default=0.0)
     ap.add_argument("--price-out", type=float, default=0.0)
@@ -369,12 +371,22 @@ def main() -> int:
     print(f"Workers   : {workers} (shared_cache={a.shared_verifier_cache})")
     print(f"OutDir    : {out_dir}\n")
 
+    verified_gt_ids: Optional[set] = None
+    if a.audit_json:
+        audit_data = json.loads(Path(a.audit_json).read_text(encoding="utf-8"))
+        verified_gt_ids = {
+            str(r["task_id"]) for r in audit_data.get("rows", []) if r.get("kind") == "verified"
+        }
+        print(f"AuditFilter: {len(verified_gt_ids)} ground-truth-verified tasks from {a.audit_json}\n")
+
     lo, hi = STRATA[a.stratum]
     limit_val = None if a.limit <= 0 else a.limit
     all_pool = load(a.data, min_invariants=lo, max_invariants=hi, limit=None)
     if a.mode == "loop_block":
         # Exclude ghost tasks whose only `while` keywords live inside comments (e.g., task 228)
         all_pool = [t for t in all_pool if make_loop_scaffold(t).n_loops > 0]
+    if verified_gt_ids is not None:
+        all_pool = [t for t in all_pool if t.task_id in verified_gt_ids]
     if a.task_ids:
         want = {x.strip() for x in a.task_ids.split(",") if x.strip()}
         tasks = [t for t in all_pool if t.task_id in want]
@@ -382,6 +394,8 @@ def main() -> int:
             full = load(a.data, min_invariants=1, max_invariants=10, limit=None)
             if a.mode == "loop_block":
                 full = [t for t in full if make_loop_scaffold(t).n_loops > 0]
+            if verified_gt_ids is not None:
+                full = [t for t in full if t.task_id in verified_gt_ids]
             tasks = [t for t in full if t.task_id in want]
     else:
         tasks = all_pool

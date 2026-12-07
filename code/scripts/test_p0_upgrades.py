@@ -172,6 +172,7 @@ class TestP0Upgrades(unittest.TestCase):
         self.assertGreaterEqual(multiline_count, 20)
 
     def test_02_zero_oracle_loop_block_scaffold_all_406(self):
+        import re
         tasks = load(min_invariants=1)
         zero_loop_ids = []
         for t in tasks:
@@ -179,7 +180,17 @@ class TestP0Upgrades(unittest.TestCase):
             if lsc.n_loops == 0:
                 zero_loop_ids.append(t.task_id)
                 continue
-            # Ensure template comes strictly from hints_removed and inserts markers cleanly
+            # Ensure 100% of ground-truth invariant clauses are stripped (zero-oracle)
+            for ln in lsc.template.splitlines():
+                self.assertFalse(
+                    re.match(r"^\s*invariant\b", ln),
+                    f"Leftover invariant line in loop_block template for {t.task_id}: {ln}",
+                )
+            if t.task_id == "277":
+                # Task 277's raw DafnyBench hints_removed left broken multi-line continuations;
+                # our clean scrubber must leave none.
+                self.assertNotIn("m3[i',j'] == RowColumnProduct(m1, m2, i', j')", lsc.template)
+                self.assertIn("decreases m1.Length1 - k", lsc.template)
             clauses = [["0 <= i", "i <= n"] for _ in range(lsc.n_loops)]
             rendered, line_to_clause, loop_lines = lsc.fill_with_map(clauses)
             self.assertEqual(len(loop_lines), lsc.n_loops)

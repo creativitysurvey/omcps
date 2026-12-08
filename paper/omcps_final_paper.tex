@@ -5,6 +5,7 @@
 % with `\usepackage{neurips_2025}` or `\usepackage{iclr2026_conference}`.
 \usepackage[margin=1.0in]{geometry}
 \usepackage[T1]{fontenc}
+\usepackage{microtype}
 \usepackage{mathptmx}
 \usepackage[numbers,sort&compress]{natbib}
 \usepackage{mathtools}
@@ -42,6 +43,7 @@
 
 \newtheorem{proposition}{Proposition}[section]
 \newtheorem{remark}{Remark}[section]
+\newcounter{algthm}
 
 \DeclareMathOperator*{\argmax}{arg\,max}
 \DeclareMathOperator*{\argmin}{arg\,min}
@@ -122,24 +124,24 @@ For controlled diagnostic comparisons against prior slot-based setups, we also r
 \begin{figure}[!t]
 \centering
 \begin{tikzpicture}[
-    node distance=0.85cm and 0.95cm,
-    box/.style={rectangle, draw=primary, thick, rounded corners=3pt, fill=softbg, minimum width=2.9cm, minimum height=1.05cm, align=center, font=\footnotesize},
-    accentbox/.style={rectangle, draw=accent, thick, rounded corners=3pt, fill=warmbg, minimum width=3.1cm, minimum height=1.05cm, align=center, font=\footnotesize},
+    node distance=1.10cm and 1.65cm,
+    box/.style={rectangle, draw=primary, thick, rounded corners=3pt, fill=softbg, minimum width=2.85cm, minimum height=1.05cm, align=center, font=\footnotesize},
+    accentbox/.style={rectangle, draw=accent, thick, rounded corners=3pt, fill=warmbg, minimum width=2.95cm, minimum height=1.05cm, align=center, font=\footnotesize},
     arrow/.style={-{Stealth[length=2.3mm]}, thick, draw=primary}
 ]
     \node[box] (prog) {Hintless Program $P_0$\\(\texttt{@@LOOP\_k@@} anchors)};
     \node[box, right=of prog] (llm) {Policy LLM $\pi_\theta$\\Initial Set + Pool $\mathcal{P}$};
     \node[accentbox, right=of llm] (tree) {EL-MCTS Tree $\mathcal{T}$\\PW + Max-Mean UCB};
 
-    \node[box, below=1.0cm of tree] (ver) {Cached Dafny / Z3 $\mathcal{V}$\\Diagnostics $\mathcal{D}$ + Line Map $\mu_s$};
-    \node[box, below=1.0cm of llm] (loc) {Error Localization \&\\Lexicographic Reward $\mathcal{R}(s)$};
-    \node[box, below=1.0cm of prog] (ref) {Periodic Frontier Refresh\\Top-$K$ Nodes + \texttt{JointPatch}};
+    \node[box, below=1.10cm of tree] (ver) {Cached Dafny / Z3 $\mathcal{V}$\\Diagnostics $\mathcal{D}$ + Line Map $\mu_s$};
+    \node[box, below=1.10cm of llm] (loc) {Error Localization \&\\Lexicographic Reward $\mathcal{R}(s)$};
+    \node[box, below=1.10cm of prog] (ref) {Periodic Frontier Refresh\\Top-$K$ Nodes + \texttt{JointPatch}};
 
     \draw[arrow] (prog) -- (llm);
     \draw[arrow] (llm) -- node[above, font=\scriptsize] {$s_0, \mathcal{P}$} (tree);
     \draw[arrow] (tree) -- node[right, font=\scriptsize] {$P(s')$} (ver);
-    \draw[arrow] (ver) -- node[above, font=\scriptsize] {$(\mathcal{D}, V_{\text{ok}}, E)$} (loc);
-    \draw[arrow] (loc) -- node[above, font=\scriptsize] {every 5 calls} (ref);
+    \draw[arrow] (ver) -- node[below, align=center, font=\scriptsize] {$\mathcal{D}, V_{\text{ok}}, E$} (loc);
+    \draw[arrow] (loc) -- node[below, align=center, font=\scriptsize] {every 5\\verif.\ calls} (ref);
     \draw[arrow] (loc.north) -- node[right, font=\scriptsize, pos=0.45] {localized prior} (tree.south west);
     \draw[arrow, dashed, draw=accent] (ref.north) -- node[left, font=\scriptsize] {new $\mathcal{P}$, patch} (llm.south);
 \end{tikzpicture}
@@ -155,13 +157,13 @@ Invoking Dafny returns $\mathcal{V}(P(s)) = (\text{status}, V_{\text{ok}}, E, \m
 \mathcal{R}(s) =
 \begin{cases}
   1 & \text{if } \text{status} = \texttt{verified} \land E = 0, \\
-  0 & \text{if solver timeout or } \text{status} = \texttt{unknown} \text{ (with } E_{\text{syn}} = 0\text{)}, \\
-  \dfrac{0.02}{1 + E_{\text{syn}}} & \text{if } E_{\text{syn}} > 0, \\
-  \operatorname{clip}_{[0.05, 0.95]}\!\left(0.10 + 0.85\!\left(\dfrac{0.65}{1 + E} + 0.35\,\dfrac{V_{\text{ok}}}{V_{\text{ok}} + E}\right) - 0.06\min(3, E_{\text{post}})\right) & \text{otherwise.}
+  0 & \text{if timeout or status}{=}\texttt{unknown}\,(E_{\text{syn}}{=}0), \\
+  \tfrac{0.02}{1 + E_{\text{syn}}} & \text{if } E_{\text{syn}} > 0, \\
+  \mathrm{clip}_{[0.05,0.95]}\!\big(0.10 + 0.85(\tfrac{0.65}{1+E} + \tfrac{0.35\,V_{\text{ok}}}{V_{\text{ok}}+E}) - 0.06\min(3, E_{\text{post}})\big) & \text{otherwise.}
 \end{cases}
 \label{eq:shaped_reward}
 \end{equation}
-This hierarchy guarantees strict ordering: $\text{timeout } (0) < \text{syntax/type } (\le 0.02) < \text{type-checked semantic progress } ([0.05, 0.95]) < \text{verified } (1)$, preventing syntactically invalid mutations from competing with semantically valid partial proofs.
+This hierarchy guarantees strict ordering---timeout ($0$) $<$ syntax/type ($\le 0.02$) $<$ type-checked semantic progress ($[0.05, 0.95]$) $<$ verified ($1$)---preventing syntactically invalid mutations from competing with semantically valid partial proofs.
 
 \paragraph{Error-Localized Action Prioritization.}
 Using the render map $\mu_s$, each diagnostic line $d.\text{line} \in \mathcal{D}$ maps (within $\pm 1$ line tolerance) to a set of failing clauses $\mathcal{B}(s) = \{(k, c)\}$ and failing loops $\mathcal{L}_{\text{err}}(s)$. When generating untried actions at node $v$, EL-MCTS partitions actions into a high-priority tier and a regular tier:
@@ -193,7 +195,8 @@ EL-MCTS further enforces a \textbf{global canonical visited set} $\mathcal{U}_{\
 \centering
 \fbox{\begin{minipage}{0.96\linewidth}
 \small
-\textbf{Algorithm 1:} Error-Localized Progressive-Widening MCTS (EL-MCTS) \label{alg:elmcts}
+\refstepcounter{algthm}\label{alg:elmcts}%
+\textbf{Algorithm~\thealgthm:} Error-Localized Progressive-Widening MCTS (EL-MCTS)
 \vspace{2pt}\hrule\vspace{3pt}
 \textbf{Input:} Hintless program $P_0$, policy LLM $\pi_\theta$, cached verifier $\mathcal{V}$, budgets $(N_{\max}, L_{\max})$, widening $(\alpha, \beta, b_{\min})$, UCB $(c, \lambda)$, cadence $R_{\text{cad}}$, seed.\\
 \textbf{Output:} Verified invariant set $s^*$ (rendering verified program $P(s^*)$), or best partial state.
@@ -244,7 +247,7 @@ Under uniform action ordering, each expanded child hits one of the $m_{\text{err
 
 \begin{remark}[Monotone vs.\ Deceptive Verifier Landscapes]
 \label{rem:landscape}
-When the verifier reward $\mathcal{R}(s)$ is strictly unimodal/monotone along single-clause edits, tree-free greedy local search (\texttt{Random-Hill-Climb}) is highly sample-efficient because every correct edit is immediately accepted without sibling exploration. MCTS's structural advantage emerges on \emph{deceptive (non-monotone) proof landscapes}---for instance, when adding a necessary invariant temporarily creates a new \texttt{invariant\_maint} error until a companion invariant is added or a conflicting clause is dropped---where greedy hill climbing stalls in a local optimum while EL-MCTS's Max-Mean UCB and backtracking recover the globally verified state.
+When the verifier reward $\mathcal{R}(s)$ is strictly unimodal along single-clause edits, tree-free greedy local search (\texttt{Random-Hill-Climb}) is highly sample-efficient because every correct edit is accepted immediately without sibling exploration. MCTS's structural advantage emerges on \emph{deceptive (non-monotone) proof landscapes}---for instance, when adding a necessary invariant temporarily creates a new \texttt{invariant\_maint} error until a companion invariant is added or a conflicting clause is dropped---where greedy hill climbing stalls in a local optimum while EL-MCTS's Max-Mean UCB and backtracking recover the globally verified state.
 \end{remark}
 
 \section{Experiments}
@@ -259,7 +262,7 @@ We evaluate on DafnyBench \citep{loughridge2024dafnybench} (782 Dafny programs) 
 During pilot testing we uncovered two critical hygiene defects in DafnyBench's pre-stripped \texttt{hints\_removed} column across the 377 active programs with 1--10 invariants (excluding $>10$-invariant outliers and task~228, whose \texttt{while} statements reside inside block comments): (i) naive line-wise stripping leaves \textbf{20 tasks} with orphaned multi-line \texttt{invariant} continuation lines that cause unrecoverable syntax errors, and (ii) \texttt{hints\_removed} strips non-loop helper hints (\texttt{assert}, \texttt{decreases}, \texttt{calc}) in \textbf{218/377 tasks (57.8\%; 73/104 = 70.2\% of High)}, rendering loop-invariant-only synthesis impossible on those programs. In our primary \textbf{Zero-Oracle Loop-Block} setting (\texttt{loop\_block}), we therefore construct clean hintless scaffolds directly from \texttt{ground\_truth} by scrubbing 100\% of single- and multi-line \texttt{invariant} clauses while preserving non-loop code/helper hints and injecting exactly one \texttt{// @@LOOP\_k@@} anchor per active \texttt{while} loop (0 leftover \texttt{invariant} lines, 0 leaked counts across all 405 active programs). Finally, auditing all 377 ground-truth files under Dafny~4.11.0 (30\,s timeout) verifies \textbf{362/377 (96.0\%)} programs (10 fail legacy Dafny~2/3 syntax/semantics, 4 hit Z3 timeout, 1 triggers an internal Boogie error). Restricting evaluation to these \textbf{362 audited-verifiable tasks} (including \textbf{97 High-complexity} tasks with 5--10 invariants) prevents stale legacy files from contaminating failure rates.
 
 \paragraph{Local Serving Infrastructure, Baselines, and Budgets.}
-To eliminate proprietary API drift and ensure zero-cost reproducibility, all policy LLMs are served locally via vLLM~(\texttt{v0.27.1}, FP16/AWQ 4-bit, \texttt{--max-model-len 16384}) on an NVIDIA A800 80\,GB GPU with 24 parallel evaluation workers and strictly isolated per-run verifier caches (preventing cross-mechanism wall-clock cache contamination while retaining intra-run deduplication). All methods share identical backdoor filtering, pinned sampling temperature ($T = 0.7$), verifier budget $N_{\max} = 25$, LLM request budget $L_{\max} = 10$, and 2048 max completion tokens/call:
+To eliminate proprietary API drift and ensure zero-cost reproducibility, all policy LLMs are served locally via vLLM~(\texttt{v0.27.1}, FP16/AWQ 4-bit, \texttt{{-}{-}max-model-len 16384}) on an NVIDIA A800 80\,GB GPU with 24 parallel evaluation workers and strictly isolated per-run verifier caches (preventing cross-mechanism wall-clock cache contamination while retaining intra-run deduplication). All methods share identical backdoor filtering, pinned sampling temperature ($T = 0.7$), verifier budget $N_{\max} = 25$, LLM request budget $L_{\max} = 10$, and 2048 max completion tokens/call:
 \begin{itemize}
     \item \textbf{One-Shot:} Single LLM proposal verified once.
     \item \textbf{Best-of-$N$ \citep{brown2024large}:} Independent resampling up to $L_{\max}$ calls without error feedback.
@@ -280,7 +283,7 @@ Before running full-scale LLM benchmarks, we verify Propositions~\ref{prop:starv
 \subsection{RQ1: Main Comparison on DafnyBench}
 \label{sec:rq1}
 
-Table~\ref{tab:rq1_main} compares all five methods in the primary zero-oracle \texttt{loop\_block} setting using \texttt{Qwen/Qwen2.5-Coder-32B-Instruct-AWQ} (Apache-2.0, local vLLM, $T=0.7$, evaluated Dec.\ 2026) across 150 stratified audited tasks ($\times 3$ seeds = 450 runs/method; 2,250 runs total). \textbf{EL-MCTS achieves 53.3\% VPR}, significantly outperforming true revising \texttt{Iterative-Repair} (\textbf{48.2\%}, $\Delta = +5.1$~pp, 95\% CI $[+0.9, +9.6]$, exact sign-test $p = 0.0275$, W/L/T $= 28/13/109$), tree-free \texttt{Random-Hill-Climb} (\textbf{45.3\%}, $+8.0$~pp), iso-budget \texttt{Best-of-$N$} (\textbf{38.2\%}, $+15.1$~pp), and \texttt{One-Shot} (\textbf{29.8\%}, $+23.5$~pp). Crucially, EL-MCTS achieves this accuracy gain while consuming \textbf{37.7\% fewer tokens} than \texttt{Iterative-Repair} ($4.2\text{k}$ vs.\ $6.8\text{k}$) and lower mean wall-clock latency ($52.6\text{s}$ vs.\ $53.8\text{s}$), because localized tree edits exploit verifier feedback for 5 steps between LLM queries instead of issuing an expensive LLM call after every failed check.
+Table~\ref{tab:rq1_main} compares all five methods in the primary zero-oracle \texttt{loop\_block} setting using \texttt{Qwen/\allowbreak Qwen2.5-\allowbreak Coder-\allowbreak 32B-\allowbreak Instruct-\allowbreak AWQ} (Apache-2.0, local vLLM, $T=0.7$, Dec.\ 2026) across 150 stratified audited tasks ($3$~seeds, 450 runs/method; 2,250 runs total). \textbf{EL-MCTS achieves 53.3\% VPR}, significantly outperforming true revising Iterative-Repair (\textbf{48.2\%}, $\Delta = +5.1$~pp, 95\% CI $[+0.9, +9.6]$, exact sign-test $p = 0.0275$, W/L/T $= 28/13/109$), tree-free Random-Hill-Climb (\textbf{45.3\%}, $+8.0$~pp), iso-budget Best-of-$N$ (\textbf{38.2\%}, $+15.1$~pp), and One-Shot (\textbf{29.8\%}, $+23.5$~pp). Crucially, EL-MCTS achieves this accuracy gain while consuming \textbf{37.7\% fewer tokens} than Iterative-Repair ($4.2\text{k}$ vs.\ $6.8\text{k}$) and lower mean wall-clock latency ($52.6\text{s}$ vs.\ $53.8\text{s}$), because localized tree edits exploit verifier feedback for 5 steps between LLM queries instead of issuing an expensive LLM call after every failed check.
 
 \begin{table}[!t]
 \centering
@@ -351,14 +354,14 @@ Figure~\ref{fig:scaling_pareto} evaluates budget scaling across $N_{\max} \in \{
     \begin{axis}[
         name=leftplot,
         width=0.45\textwidth,
-        height=4.6cm,
+        height=4.8cm,
         xmode=log,
         log basis x={10},
         xtick={10,25,50,100},
         xticklabels={10,25,50,100},
         xlabel={Verifier Budget $N_{\max}$ (log scale)},
         ylabel={VPR (\%)},
-        ymin=0, ymax=26,
+        ymin=0, ymax=30,
         grid=major,
         grid style={dashed, gray!30},
         legend pos=north west,
@@ -380,14 +383,14 @@ Figure~\ref{fig:scaling_pareto} evaluates budget scaling across $N_{\max} \in \{
         anchor=west,
         xshift=1.25cm,
         width=0.45\textwidth,
-        height=4.6cm,
+        height=4.8cm,
         xlabel={Mean Total Tokens ($10^3$)},
         ylabel={VPR (\%)},
-        xmin=2, xmax=20,
-        ymin=0, ymax=26,
+        xmin=1.5, xmax=20,
+        ymin=0, ymax=30,
         grid=major,
         grid style={dashed, gray!30},
-        legend pos=south east,
+        legend pos=north west,
         legend style={font=\scriptsize, fill=white, fill opacity=0.85}
     ]
         \addplot+[color=primary, mark=square*, thick] coordinates {(3.14, 10.0) (8.60, 12.0) (17.41, 14.8) (17.84, 14.4)};
@@ -405,7 +408,7 @@ Figure~\ref{fig:scaling_pareto} evaluates budget scaling across $N_{\max} \in \{
 \subsection{RQ4: Cross-Model Generalization}
 \label{sec:rq4}
 
-Table~\ref{tab:rq4_xmodel} tests generalization across four Apache-2.0 open-weight policy models spanning three parameter scales (7B, 14B, 32B) and two model generations (\texttt{Qwen2.5-Coder} and \texttt{Qwen3}, served via vLLM with \texttt{enable\_thinking=false} on Qwen3 for matched non-thinking comparison) on all \textbf{97 audited High-complexity tasks} ($\times 3$ seeds = 873 runs/model; 3,492 runs total including the reused primary $N_{\max}=25$ run).
+Table~\ref{tab:rq4_xmodel} tests generalization across four Apache-2.0 open-weight policy models spanning three parameter scales (7B, 14B, 32B) and two model generations (\texttt{Qwen2.5-Coder} and \texttt{Qwen3}, served via vLLM with \texttt{enable\_\allowbreak thinking=false} on Qwen3 for matched comparison) on all \textbf{97 audited High-complexity tasks} ($3$~seeds, 873 runs/model; 3,492 runs total including the reused primary $N_{\max}=25$ run).
 
 \begin{table}[!t]
 \centering

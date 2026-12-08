@@ -59,17 +59,18 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="用参考答案审计数据集可验证性")
     ap.add_argument("--min-inv", type=int, default=1)
     ap.add_argument("--max-inv", type=int, default=4)
-    ap.add_argument("--limit", type=int, default=12)
+    ap.add_argument("--limit", type=int, default=12, help="Tasks to audit (0=all)")
     ap.add_argument("--timeout", type=float, default=60.0)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--dafny", default=None)
     ap.add_argument("--out", default="results/verifiability_audit.json")
     a = ap.parse_args()
 
-    tasks = load(min_invariants=a.min_inv, max_invariants=a.max_inv, limit=a.limit, seed=0)
+    limit_val = None if a.limit <= 0 else a.limit
+    tasks = load(min_invariants=a.min_inv, max_invariants=a.max_inv, limit=limit_val, seed=0)
     print(f"审计 {len(tasks)} 个任务(不变式 {a.min_inv}~{a.max_inv} 条),"
           f"外部超时 {a.timeout}s\n")
-    v = DafnyVerifier(dafny=a.dafny, timeout_s=a.timeout)
+    v = DafnyVerifier(dafny=a.dafny, timeout_s=a.timeout, use_cache=False)
     print(f"Dafny {v.version[:16]}\n")
     print(f"{'ID':8}{'槽':4}{'耗时s':8}{'判定':14}首错")
     t0 = time.time()

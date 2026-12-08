@@ -1,0 +1,307 @@
+{
+  "meta": {
+    "verifier": "Dafny 4.11.0+fcb2042d6d043a2634f0854338c08feeaaaf4ae2",
+    "timeout_s": 30,
+    "temperature": 0.7,
+    "lmax": 10,
+    "max_completion_tokens": 2048,
+    "serving_engine": "vLLM v0.27.1 (FP16/AWQ, max-model-len 16384, NVIDIA A800 80GB)",
+    "total_real_llm_runs": 10407
+  },
+  "benchmark_hygiene_audit": {
+    "total_dafnybench_programs": 782,
+    "while_loop_invariant_programs": 406,
+    "multiline_exact_reconstruction": "406/406 (100.00%)",
+    "active_loop_block_programs": 405,
+    "excluded_comment_only_while_task": "228",
+    "active_1_to_10_inv_programs": 377,
+    "raw_hints_removed_defects": {
+      "orphaned_multiline_continuation_tasks": 20,
+      "stripped_nonloop_helper_hints_tasks": 218,
+      "stripped_nonloop_helper_hints_high_tasks": 73,
+      "high_total_before_audit": 104
+    },
+    "dafny_4_11_ground_truth_audit": {
+      "audited": 377,
+      "verified": 362,
+      "invalid": 10,
+      "unverifiable_timeout": 4,
+      "unknown_boogie_error": 1,
+      "audited_high_tasks": 97
+    }
+  },
+  "rq1_main_loop_block": {
+    "model": "Qwen/Qwen2.5-Coder-32B-Instruct-AWQ",
+    "tasks": 150,
+    "seeds": 3,
+    "runs_per_mechanism": 450,
+    "nmax": 25,
+    "baseline_for_paired": "iterative_repair",
+    "mechanisms": {
+      "one_shot": {
+        "VPR_pct": 29.8,
+        "delta_pp_vs_ir": -18.4,
+        "ci95_pp": [-24.0, -13.3],
+        "sign_test_p": 0.0,
+        "sign_test_p_display": "<1e-4",
+        "mean_verifier_calls": 1.0,
+        "mean_tokens_k": 0.9,
+        "mean_wall_s": 7.6
+      },
+      "best_of_n": {
+        "VPR_pct": 38.2,
+        "delta_pp_vs_ir": -10.0,
+        "ci95_pp": [-15.6, -4.9],
+        "sign_test_p": 0.0006,
+        "mean_verifier_calls": 4.0,
+        "mean_tokens_k": 6.5,
+        "mean_wall_s": 49.2
+      },
+      "iterative_repair": {
+        "VPR_pct": 48.2,
+        "delta_pp_vs_ir": 0.0,
+        "ci95_pp": null,
+        "sign_test_p": null,
+        "mean_verifier_calls": 8.7,
+        "mean_tokens_k": 6.8,
+        "mean_wall_s": 53.8
+      },
+      "random_hill_climb": {
+        "VPR_pct": 45.3,
+        "delta_pp_vs_ir": -2.9,
+        "ci95_pp": [-7.8, 2.0],
+        "sign_test_p": 0.1114,
+        "mean_verifier_calls": 15.5,
+        "mean_tokens_k": 4.9,
+        "mean_wall_s": 61.0
+      },
+      "el_mcts": {
+        "VPR_pct": 53.3,
+        "delta_pp_vs_ir": 5.1,
+        "ci95_pp": [0.9, 9.6],
+        "sign_test_p": 0.0275,
+        "wins_losses_ties_vs_ir": [28, 13, 109],
+        "mean_verifier_calls": 13.6,
+        "mean_tokens_k": 4.2,
+        "mean_wall_s": 52.6
+      }
+    },
+    "by_stratum": {
+      "low": {
+        "n_tasks": 58,
+        "one_shot": {"VPR_pct": 56.3, "mean_verifier_calls": 1.0, "mean_tokens_k": 0.8, "mean_wall_s": 5.9},
+        "best_of_n": {"VPR_pct": 72.4, "mean_verifier_calls": 2.3, "mean_tokens_k": 3.5, "mean_wall_s": 22.7},
+        "iterative_repair": {"VPR_pct": 74.7, "mean_verifier_calls": 4.1, "mean_tokens_k": 2.8, "mean_wall_s": 19.1},
+        "random_hill_climb": {"VPR_pct": 74.7, "mean_verifier_calls": 8.3, "mean_tokens_k": 2.6, "mean_wall_s": 26.1},
+        "el_mcts": {"VPR_pct": 78.2, "mean_verifier_calls": 7.1, "mean_tokens_k": 2.1, "mean_wall_s": 21.4}
+      },
+      "mid": {
+        "n_tasks": 58,
+        "one_shot": {"VPR_pct": 19.5, "mean_verifier_calls": 1.0, "mean_tokens_k": 0.8, "mean_wall_s": 7.2},
+        "best_of_n": {"VPR_pct": 23.0, "mean_verifier_calls": 4.3, "mean_tokens_k": 6.6, "mean_wall_s": 48.9},
+        "iterative_repair": {"VPR_pct": 46.5, "mean_verifier_calls": 9.8, "mean_tokens_k": 6.5, "mean_wall_s": 54.8},
+        "random_hill_climb": {"VPR_pct": 42.0, "mean_verifier_calls": 17.2, "mean_tokens_k": 4.4, "mean_wall_s": 65.3},
+        "el_mcts": {"VPR_pct": 52.3, "mean_verifier_calls": 14.5, "mean_tokens_k": 3.8, "mean_wall_s": 53.2}
+      },
+      "high": {
+        "n_tasks": 34,
+        "one_shot": {"VPR_pct": 2.0, "mean_verifier_calls": 1.0, "mean_tokens_k": 1.2, "mean_wall_s": 11.3},
+        "best_of_n": {"VPR_pct": 5.9, "mean_verifier_calls": 6.3, "mean_tokens_k": 11.2, "mean_wall_s": 95.0},
+        "iterative_repair": {"VPR_pct": 5.9, "mean_verifier_calls": 14.7, "mean_tokens_k": 14.2, "mean_wall_s": 111.2},
+        "random_hill_climb": {"VPR_pct": 1.0, "mean_verifier_calls": 24.8, "mean_tokens_k": 9.6, "mean_wall_s": 113.2},
+        "el_mcts": {"VPR_pct": 12.8, "mean_verifier_calls": 23.0, "mean_tokens_k": 8.7, "mean_wall_s": 104.8}
+      }
+    }
+  },
+  "rq1_oracle_slot_reference": {
+    "model": "Qwen/Qwen2.5-Coder-32B-Instruct-AWQ",
+    "tasks": 50,
+    "stratum": "high",
+    "seeds": 3,
+    "total_runs": 300,
+    "nmax": 25,
+    "iterative_repair": {
+      "VPR_pct": 10.0,
+      "mean_verifier_calls": 15.5,
+      "mean_tokens_k": 13.7,
+      "mean_wall_s": 160.6,
+      "mean_max_depth": 4.19
+    },
+    "el_mcts": {
+      "VPR_pct": 8.7,
+      "mean_verifier_calls": 23.6,
+      "mean_tokens_k": 9.1,
+      "mean_wall_s": 142.3,
+      "mean_max_depth": 2.71
+    },
+    "paired_el_minus_ir": {
+      "mean_diff_pct": -1.33,
+      "ci95_pp": [-6.67, 4.0],
+      "sign_test_p": 0.753906,
+      "wins_losses_ties": [4, 6, 40]
+    }
+  },
+  "rq2_ablations_high": {
+    "model": "Qwen/Qwen2.5-Coder-32B-Instruct-AWQ",
+    "tasks": 97,
+    "seeds": 3,
+    "runs_per_arm": 291,
+    "nmax": 25,
+    "arms": {
+      "el_mcts": {
+        "VPR_pct": 11.0,
+        "delta_pp_vs_full": 0.0,
+        "ci95_pp": null,
+        "sign_test_p": null,
+        "mean_max_depth": 2.61,
+        "mean_verifier_calls": 23.0,
+        "mean_tokens_k": 8.7
+      },
+      "mcts_uniform": {
+        "VPR_pct": 12.0,
+        "delta_pp_vs_full": 1.0,
+        "ci95_pp": [-1.7, 3.8],
+        "sign_test_p": 0.6291,
+        "mean_max_depth": 2.82,
+        "mean_verifier_calls": 23.0,
+        "mean_tokens_k": 8.7
+      },
+      "el_mcts_no_loc": {
+        "VPR_pct": 5.8,
+        "delta_pp_vs_full": -5.2,
+        "ci95_pp": [-8.9, -1.7],
+        "sign_test_p": 0.0129,
+        "mean_max_depth": 2.70,
+        "mean_verifier_calls": 24.0,
+        "mean_tokens_k": 9.1
+      },
+      "el_mcts_no_pw": {
+        "VPR_pct": 8.6,
+        "delta_pp_vs_full": -2.4,
+        "ci95_pp": [-5.5, 0.7],
+        "sign_test_p": 0.1460,
+        "mean_max_depth": 0.99,
+        "mean_verifier_calls": 23.5,
+        "mean_tokens_k": 9.0
+      },
+      "el_mcts_raw_reward": {
+        "VPR_pct": 12.0,
+        "delta_pp_vs_full": 1.0,
+        "ci95_pp": [-2.1, 4.5],
+        "sign_test_p": 1.0000,
+        "mean_max_depth": 2.58,
+        "mean_verifier_calls": 23.1,
+        "mean_tokens_k": 8.7
+      },
+      "el_mcts_no_joint": {
+        "VPR_pct": 8.9,
+        "delta_pp_vs_full": -2.1,
+        "ci95_pp": [-5.5, 1.4],
+        "sign_test_p": 0.4239,
+        "mean_max_depth": 2.68,
+        "mean_verifier_calls": 23.5,
+        "mean_tokens_k": 9.0
+      }
+    }
+  },
+  "rq3_scaling_high": {
+    "model": "Qwen/Qwen2.5-Coder-32B-Instruct-AWQ",
+    "tasks": 97,
+    "seeds": 3,
+    "total_runs": 3492,
+    "budgets": {
+      "10": {
+        "el_mcts": {"VPR_pct": 10.0, "ci95_hw_pp": 5.5, "mean_tokens_k": 3.14},
+        "iterative_repair": {"VPR_pct": 10.0, "ci95_hw_pp": 5.5, "mean_tokens_k": 8.98},
+        "best_of_n": {"VPR_pct": 9.6, "ci95_hw_pp": 5.8, "mean_tokens_k": 11.21}
+      },
+      "25": {
+        "el_mcts": {"VPR_pct": 12.0, "ci95_hw_pp": 5.5, "mean_tokens_k": 8.60},
+        "iterative_repair": {"VPR_pct": 14.8, "ci95_hw_pp": 6.2, "mean_tokens_k": 13.72},
+        "best_of_n": {"VPR_pct": 8.6, "ci95_hw_pp": 5.5, "mean_tokens_k": 11.20}
+      },
+      "50": {
+        "el_mcts": {"VPR_pct": 14.8, "ci95_hw_pp": 6.9, "mean_tokens_k": 17.41},
+        "iterative_repair": {"VPR_pct": 13.4, "ci95_hw_pp": 6.5, "mean_tokens_k": 13.52},
+        "best_of_n": {"VPR_pct": 10.0, "ci95_hw_pp": 5.5, "mean_tokens_k": 11.14}
+      },
+      "100": {
+        "el_mcts": {"VPR_pct": 14.4, "ci95_hw_pp": 5.8, "mean_tokens_k": 17.84},
+        "iterative_repair": {"VPR_pct": 13.4, "ci95_hw_pp": 6.2, "mean_tokens_k": 13.71},
+        "best_of_n": {"VPR_pct": 10.0, "ci95_hw_pp": 5.8, "mean_tokens_k": 10.93}
+      }
+    }
+  },
+  "rq4_cross_model_high": {
+    "tasks": 97,
+    "seeds": 3,
+    "nmax": 25,
+    "runs_per_model": 873,
+    "models": [
+      {
+        "model": "Qwen/Qwen2.5-Coder-7B-Instruct-AWQ",
+        "best_of_n": {"VPR_pct": 1.37, "verif_calls": 7.02, "tokens": 11935, "wall_s": 32.22, "max_depth": 0.00},
+        "iterative_repair": {"VPR_pct": 1.37, "verif_calls": 16.49, "tokens": 16427, "wall_s": 51.36, "max_depth": 2.65},
+        "el_mcts": {"VPR_pct": 0.69, "verif_calls": 24.88, "tokens": 9335, "wall_s": 62.34, "max_depth": 2.79},
+        "paired_el_minus_ir": {"mean_diff_pct": -0.69, "ci95_pp": [-2.41, 0.69], "sign_test_p": 1.0, "wins_losses_ties": [1, 2, 94]}
+      },
+      {
+        "model": "Qwen/Qwen2.5-Coder-14B-Instruct-AWQ",
+        "best_of_n": {"VPR_pct": 10.65, "verif_calls": 7.58, "tokens": 11397, "wall_s": 64.89, "max_depth": 0.00},
+        "iterative_repair": {"VPR_pct": 12.03, "verif_calls": 12.75, "tokens": 13786, "wall_s": 63.10, "max_depth": 1.93},
+        "el_mcts": {"VPR_pct": 13.40, "verif_calls": 22.42, "tokens": 8714, "wall_s": 78.23, "max_depth": 2.61},
+        "paired_el_minus_ir": {"mean_diff_pct": 1.37, "ci95_pp": [-2.75, 5.50], "sign_test_p": 0.454498, "wins_losses_ties": [10, 6, 81]}
+      },
+      {
+        "model": "Qwen/Qwen2.5-Coder-32B-Instruct-AWQ",
+        "best_of_n": {"VPR_pct": 8.6, "tokens_k": 11.20},
+        "iterative_repair": {"VPR_pct": 14.8, "tokens_k": 13.72},
+        "el_mcts": {"VPR_pct": 12.0, "tokens_k": 8.60},
+        "paired_el_minus_ir": {"mean_diff_pct": -2.8, "ci95_pp": [-5.8, 0.3], "sign_test_p": 0.0574},
+        "note": "Reused from RQ3 Nmax=25 under identical seed/temperature configuration."
+      },
+      {
+        "model": "Qwen/Qwen3-32B-AWQ",
+        "thinking_mode": "disabled",
+        "best_of_n": {"VPR_pct": 13.40, "verif_calls": 8.44, "tokens": 11587, "wall_s": 168.50, "max_depth": 0.00},
+        "iterative_repair": {"VPR_pct": 19.59, "verif_calls": 19.24, "tokens": 17539, "wall_s": 194.28, "max_depth": 5.19},
+        "el_mcts": {"VPR_pct": 16.49, "verif_calls": 22.13, "tokens": 8859, "wall_s": 125.94, "max_depth": 2.54},
+        "paired_el_minus_ir": {"mean_diff_pct": -3.09, "ci95_pp": [-8.25, 1.72], "sign_test_p": 0.442068, "wins_losses_ties": [11, 16, 70]}
+      }
+    ]
+  },
+  "rq5_failure_taxonomy_rq1": {
+    "runs_per_mechanism": 450,
+    "mechanisms": {
+      "best_of_n": {"syntax": 9, "type": 3, "invariant_entry": 104, "invariant_maint": 31, "postcondition": 56, "assert_term": 52, "timeout": 0, "other_uncategorized": 23},
+      "iterative_repair": {"syntax": 9, "type": 1, "invariant_entry": 98, "invariant_maint": 26, "postcondition": 31, "assert_term": 54, "timeout": 0, "other_uncategorized": 14},
+      "random_hill_climb": {"syntax": 11, "type": 6, "invariant_entry": 116, "invariant_maint": 17, "postcondition": 45, "assert_term": 34, "timeout": 0, "other_uncategorized": 17},
+      "el_mcts": {"syntax": 10, "type": 0, "invariant_entry": 90, "invariant_maint": 26, "postcondition": 31, "assert_term": 35, "timeout": 0, "other_uncategorized": 18}
+    },
+    "qualitative_case_studies": [
+      {
+        "task_id": "037",
+        "file": "Clover_count_lessthan.dfy",
+        "stratum": "mid",
+        "ref_invariants": 3,
+        "el_mcts_outcome": "verified (depth=2, verifier_calls=15, llm_calls=3)",
+        "iterative_repair_outcome": "failed 0/3 (invariant_maint loop, verifier_calls=20, llm_calls=10)"
+      },
+      {
+        "task_id": "152",
+        "file": "Dafny_Verify_tmp_tmphq7j0row_AI_agent_verify_examples_RotateRight.dfy",
+        "stratum": "mid",
+        "ref_invariants": 4,
+        "el_mcts_outcome": "verified (depth=2, verifier_calls=10, llm_calls=2)",
+        "iterative_repair_outcome": "failed 0/3 (invariant_entry stall, verifier_calls=9, llm_calls=5)"
+      },
+      {
+        "task_id": "277",
+        "file": "Program-Verification-Dataset_tmp_tmpgbdrlnu__Dafny_advanced examples_MatrixMultiplication.dfy",
+        "stratum": "high",
+        "ref_invariants": 9,
+        "outcome": "all models/methods 0/3 (requires recursive suffix accumulation lemma across 3 nested loops)"
+      }
+    ]
+  }
+}

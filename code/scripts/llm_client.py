@@ -31,6 +31,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -82,32 +83,35 @@ class Transcript:
         self.n = 0
         self.prompt_tokens = 0
         self.completion_tokens = 0
+        self._lock = threading.Lock()
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def record(self, kind: str, prompt: str, res: LLMResult, extra: Optional[Dict] = None) -> None:
-        self.n += 1
-        self.prompt_tokens += res.prompt_tokens
-        self.completion_tokens += res.completion_tokens
-        if not self.path:
-            return
-        row = {
-            "n": self.n, "kind": kind, "ts": time.time(),
-            "prompt": prompt, "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest()[:16],
-            "response": res.text, "model": res.model, "backend": res.backend,
-            "prompt_tokens": res.prompt_tokens, "completion_tokens": res.completion_tokens,
-            "replayed": res.replayed, "fixture": res.fixture,
-        }
-        if extra:
-            row.update(extra)
-        with self.path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        with self._lock:
+            self.n += 1
+            self.prompt_tokens += res.prompt_tokens
+            self.completion_tokens += res.completion_tokens
+            if not self.path:
+                return
+            row = {
+                "n": self.n, "kind": kind, "ts": time.time(),
+                "prompt": prompt, "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest()[:16],
+                "response": res.text, "model": res.model, "backend": res.backend,
+                "prompt_tokens": res.prompt_tokens, "completion_tokens": res.completion_tokens,
+                "replayed": res.replayed, "fixture": res.fixture,
+            }
+            if extra:
+                row.update(extra)
+            with self.path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     def stats(self) -> Dict[str, Any]:
-        return {"calls": self.n, "prompt_tokens": self.prompt_tokens,
-                "completion_tokens": self.completion_tokens,
-                "total_tokens": self.prompt_tokens + self.completion_tokens,
-                "path": str(self.path) if self.path else None}
+        with self._lock:
+            return {"calls": self.n, "prompt_tokens": self.prompt_tokens,
+                    "completion_tokens": self.completion_tokens,
+                    "total_tokens": self.prompt_tokens + self.completion_tokens,
+                    "path": str(self.path) if self.path else None}
 
 
 # ---------------------------------------------------------------------------
@@ -128,11 +132,19 @@ class LLMClient:
                  transcript: Optional[Transcript] = None, timeout_s: float = 120.0,
                  replay_path: Optional[str] = None, fixture_path: Optional[str] = None,
                  strict: bool = True, max_tokens: int = 2048,
-                 base_url: str = "", api_key_env: str = "OMCPS_API_KEY"):
+                 base_url: str = "", api_key_env: str = "OMCPS_API_KEY",
+                 temperature: Optional[float] = None):
         self.timeout_s = float(timeout_s)
         # 思考型模型(如 qwen3.x-max)会把 reasoning 计入 completion_tokens,
         # 2048 可能被思考吃掉导致 JSON 截断。用环境变量兜底,默认值不变。
         self.max_tokens = int(os.environ.get("OMCPS_MAX_TOKENS", max_tokens))
+        env_temp = os.environ.get("OMCPS_TEMPERATURE", "").strip()
+        if temperature is not None:
+            self.temperature: Optional[float] = float(temperature)
+        elif env_temp:
+            self.temperature = float(env_temp)
+        else:
+            self.temperature = None
         self.transcript = transcript or Transcript(None)
         self.backend = ""
         self.model = model or ""
@@ -220,7 +232,10 @@ class LLMClient:
         else:
             res = self._do_http(prompt, system)
         res.elapsed_s = round(time.time() - t0, 3)
-        self.transcript.record(kind, prompt, res, extra={"system": system[:400]})
+        self.transcript.record(
+            kind, prompt, res,
+            extra={"system": system[:400], "temperature": self.temperature},
+        )
         return res
 
     # ---- 回放:只吐已记录的真实响应 ----
@@ -257,22 +272,30 @@ class LLMClient:
                          backend="offline-fixture", fixture=True)
 
     # ---- 真实 HTTP ----
-    def _do_http(self, prompt: str, system: str) -> LLMResult:
+    def _build_request_body(self, prompt: str, system: str) -> Tuple[str, Dict[str, Any], Dict[str, str]]:
+        """Construct (url, body, headers) for HTTP API backends."""
         if self.backend == "openai-compatible":
             url = self.base_url
         else:
             url, _ = _ENDPOINTS[self.backend]
         if self.backend == "anthropic":
-            body = {"model": self.model, "max_tokens": self.max_tokens,
-                    "messages": [{"role": "user", "content": prompt}]}
+            body: Dict[str, Any] = {
+                "model": self.model,
+                "max_tokens": self.max_tokens,
+                "messages": [{"role": "user", "content": prompt}],
+            }
             if system:
                 body["system"] = system
+            if self.temperature is not None:
+                body["temperature"] = self.temperature
             headers = {"x-api-key": self.api_key, "anthropic-version": "2023-06-01",
                        "content-type": "application/json"}
         else:
             msgs = ([{"role": "system", "content": system}] if system else []) + \
                    [{"role": "user", "content": prompt}]
             body = {"model": self.model, "max_tokens": self.max_tokens, "messages": msgs}
+            if self.temperature is not None:
+                body["temperature"] = self.temperature
             headers = {"authorization": f"Bearer {self.api_key}", "content-type": "application/json"}
             # Qwen3.x 等思考型模型默认会把 reasoning 算进输出,单次调用可超 5 分钟。
             # 需要跨模型可比(DeepSeek-Chat 也是非思考模式)时,用这个开关关掉思考。
@@ -287,6 +310,10 @@ class LLMClient:
                 extra = os.environ.get("OMCPS_EXTRA_BODY")
                 if extra:
                     body.update(json.loads(extra))
+        return url, body, headers
+
+    def _do_http(self, prompt: str, system: str) -> LLMResult:
+        url, body, headers = self._build_request_body(prompt, system)
 
         # 传输层优先用 curl。
         #
@@ -373,6 +400,8 @@ class LLMClient:
     # ------------------------------------------------------------------
     def describe(self) -> Dict[str, Any]:
         return {"backend": self.backend, "model": self.model,
+                "temperature": self.temperature,
+                "max_tokens": self.max_tokens,
                 "available": self.available,
                 "is_real_model": (self.backend in _ENDPOINTS
                                   or self.backend == "openai-compatible") and self.available,
@@ -389,13 +418,17 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="模型接入自检")
     ap.add_argument("--backend", default="auto")
     ap.add_argument("--model", default="")
+    ap.add_argument("--base-url", default="")
+    ap.add_argument("--api-key-env", default="OMCPS_API_KEY")
+    ap.add_argument("--temperature", type=float, default=None)
     ap.add_argument("--replay", default=None)
     ap.add_argument("--fixture", default=None)
     ap.add_argument("--prompt", default="Reply with exactly: OK")
     a = ap.parse_args()
     try:
         c = LLMClient(backend=a.backend, model=a.model, replay_path=a.replay,
-                      fixture_path=a.fixture)
+                      fixture_path=a.fixture, base_url=a.base_url,
+                      api_key_env=a.api_key_env, temperature=a.temperature)
     except ModelUnavailable as exc:
         print(json.dumps({"available": False, "error": str(exc)}, ensure_ascii=False, indent=2))
         raise SystemExit(2)

@@ -1,6 +1,6 @@
 # Error-Localized Progressive-Widening MCTS (EL-MCTS) for Formal Proof Synthesis
 
-Paper manuscript, compiled PDF, zero-oracle & controlled DafnyBench experimental harness, local vLLM runner suite, and measured Dafny 4.11.0 results for **Breaking the Depth Bottleneck: Error-Localized Progressive-Widening MCTS for Verifier-Guided Loop Invariant Synthesis**.
+Paper manuscript (LaTeX, compiled PDF, and Word `.docx` draft), zero-oracle & controlled DafnyBench experimental harness, local vLLM runner suite, and measured Dafny 4.11.0 results for **Breaking the Depth Bottleneck: Error-Localized Progressive-Widening MCTS for Verifier-Guided Loop Invariant Synthesis**.
 
 ## Headline Measured Results (10,407 Real Dafny 4.11.0 + vLLM Runs)
 
@@ -13,7 +13,7 @@ Paper manuscript, compiled PDF, zero-oracle & controlled DafnyBench experimental
 
 ## Repository Layout
 
-- `paper/omcps_final_paper.tex` & `paper/omcps_final_paper.pdf` — Camera-ready style LaTeX source and compiled PDF populated with all measured RQ1–RQ5 tables, pgfplots Pareto/scaling curves, and qualitative case studies.
+- `paper/omcps_final_paper.tex`, `paper/omcps_final_paper.pdf`, & `paper/omcps_final_paper.docx` — Camera-ready style LaTeX source, compiled PDF, and Word `.docx` draft populated with all measured RQ1–RQ5 tables, pgfplots Pareto/scaling curves, and qualitative case studies.
 - `paper/references.bib` — 38-entry BibTeX bibliography.
 - `code/scripts/dafnybench.py` — Multi-line-safe Dafny invariant extractor (406/406 exact reconstruction) and clean zero-oracle `make_loop_scaffold` (405/405 active while-loop tasks, avoiding `hints_removed` continuation/helper defects).
 - `code/scripts/dafny_engine.py` — Thread-safe Dafny 4.11.0 wrapper with 8-category diagnostic taxonomy and lexicographic shaped reward.
@@ -24,6 +24,7 @@ Paper manuscript, compiled PDF, zero-oracle & controlled DafnyBench experimental
 - `code/scripts/run_rqs_vllm.sh` & `code/scripts/run_rq4_queue_vllm.sh` — Resumable local vLLM orchestrators for RQ1–RQ4 and multi-model queues.
 - `code/scripts/hf_aria2_download.py` — Multi-connection `aria2c` HuggingFace model downloader.
 - `code/scripts/aggregate_paper_tables.py` — Aggregates RQ1–RQ5 JSONL/JSON logs into LaTeX tables and pgfplots coordinates.
+- `code/scripts/build_paper_docx.py` — Reproducible Word (`.docx`) manuscript builder (300-DPI TikZ/pgfplots & display equations, Pandoc `--citeproc` OMML/numeric citations, and `python-docx` academic styling).
 - `code/scripts/test_p0_upgrades.py` — Offline automated verification suite (11 unit tests).
 - `results/el_mcts_v2_measured_summary.json` & `results/el_mcts_v2_paper_tables.tex` — Complete measured v2 summary JSON and generated LaTeX table rows.
 - `results/measured_results_summary.json` & `paper/experiments_measured.tex` — Legacy v1 harness measurements archive.
@@ -42,6 +43,14 @@ pdflatex omcps_final_paper.tex
 bibtex omcps_final_paper
 pdflatex omcps_final_paper.tex
 pdflatex omcps_final_paper.tex
+```
+
+```bash
+# Rebuild Word (.docx) manuscript draft (requires pdflatex, pdftoppm, pandoc, python-docx)
+python3 code/scripts/build_paper_docx.py \
+  --tex paper/omcps_final_paper.tex \
+  --bib paper/references.bib \
+  --out paper/omcps_final_paper.docx
 ```
 
 ## Running the Full Local vLLM Suite (RQ1–RQ4)
